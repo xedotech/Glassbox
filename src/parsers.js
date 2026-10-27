@@ -354,4 +354,4 @@ function agentFromFile(file) {
   return /^agent-/.test(b) ? b : null;
 }
 
-module.exports = { newState, statsJson, claudeLine, codexLine, headMeta, agentFromFile, stripInjected };
+module.exports = { newState, statsJson, claudeLine, codexLine, headMeta, agentFromFile, stripInjected, userTextKind, blocksText, codexOutput, tryJson };

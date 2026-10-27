@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "design-boards", "runtimeExecutable": "node", "runtimeArgs": ["tools/dev/serve.js", "5199"], "port": 5199 }
+  ]
+}

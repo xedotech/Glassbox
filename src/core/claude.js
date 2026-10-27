@@ -1,0 +1,357 @@
+'use strict';
+// Claude Code transcripts → the shared run model. Handles the main transcript, helper
+// (subagent) transcripts, Claude app sessions (same format) and every entry type seen
+// on Claude Code 2.1.216–2.1.308 (research/FORMAT_REPORT.md). Unknown types are counted,
+// never dropped silently: their raw lines stay reachable through each run's sources.
+const path = require('path');
+const { userTextKind, blocksText } = require('../parsers');
+const { oneLine, clip } = require('../util');
+const { describe, modelLabel } = require('./describe');
+
+const MAIN = 'main';
+const DENIED = /doesn't want to proceed|was rejected by the user|user (rejected|denied)|Permission to use .* (has been|was) denied|blocked by (a )?hook|tool use was rejected/i;
+const INTERRUPTED = /^\[Request interrupted by user/;
+
+function ts(o) { const t = o && o.timestamp ? Date.parse(o.timestamp) : NaN; return Number.isNaN(t) ? null : t; }
+
+// Pull {title, url} pairs out of a WebSearch result, whatever nesting this version used.
+function searchPages(results) {
+  const out = [];
+  const walk = (x, d) => {
+    if (!x || d > 4 || out.length >= 30) return;
+    if (Array.isArray(x)) { for (const y of x) walk(y, d + 1); return; }
+    if (typeof x === 'object') {
+      if (typeof x.url === 'string') { out.push({ title: x.title || null, url: x.url }); return; }
+      for (const v of Object.values(x)) walk(v, d + 1);
+    }
+  };
+  walk(results, 0);
+  return out;
+}
+
+class ClaudeReader {
+  constructor(b, { sessionId = null } = {}) {
+    this.b = b;
+    this.sessionId = sessionId;
+    this.calls = new Map(); // model-call step key -> last usage seen (to add token deltas once)
+    this.spawnByPrompt = new Map(); // helper prompt text -> spawn step
+    this.helperSeen = new Set();
+    this.youTexts = new Set();
+    b.agent(MAIN, { kind: 'lead', name: 'Claude' });
+  }
+
+  // `agentKey` is null for the main transcript, or "agent-<id>" for a helper's file.
+  line(o, src, agentKey = null) {
+    const b = this.b;
+    if (!o || typeof o !== 'object') return;
+    const agent = agentKey || (o.isSidechain && o.agentId ? `agent-${o.agentId}` : MAIN);
+    const t = ts(o);
+    if (agent === MAIN) {
+      if (o.cwd) b.set('cwd', o.cwd);
+      if (o.gitBranch && o.gitBranch !== 'HEAD') b.set('branch', o.gitBranch);
+      if (o.entrypoint === 'claude-desktop' && !b.run.app) b.set('app', 'claude-app');
+    }
+    if (o.sessionId && !this.sessionId) this.sessionId = o.sessionId;
+    b.addVersionSeen(o.version);
+
+    switch (o.type) {
+      case 'user': return this.user(o, src, agent, t);
+      case 'assistant': return this.assistant(o, src, agent, t);
+      case 'system': return this.system(o, src, agent, t);
+      case 'attachment': return this.attachment(o, src, agent, t);
+      case 'custom-title': b.set('title', o.customTitle || o.title || null); return;
+      case 'ai-title': b.set('aiTitle', o.aiTitle || null); return;
+      case 'summary': if (!b.run.aiTitle && o.summary) b.set('aiTitle', String(o.summary)); return;
+      case 'agent-name': if (o.agentName) b.agent(MAIN, { nickname: o.agentName }); return;
+      case 'cost-state':
+        b.run.stats.costUsd = o.totalCostUSD != null ? o.totalCostUSD : b.run.stats.costUsd;
+        b.set('costState', { apiMs: o.totalAPIDuration || null, toolMs: o.totalToolDuration || null, linesAdded: o.totalLinesAdded || 0, linesRemoved: o.totalLinesRemoved || 0, durationMs: o.totalDuration || null, models: o.modelUsage || null });
+        return;
+      case 'pr-link': b.set('pr', { number: o.prNumber, url: o.prUrl, repo: o.prRepository }); return;
+      case 'file-history-snapshot': return this.snapshot(o, src);
+      case 'file-history-delta': return this.delta(o, src);
+      case 'api-request': case 'api-request-blob': case 'api-request-shape':
+        // What each model call was sent (2.1.308+). Kept for the calls & context view (phase 5).
+        b.run.contextRecords = (b.run.contextRecords || 0) + 1; return;
+      case 'queue-operation': case 'last-prompt': case 'mode': case 'relocated': case 'bridge-session': case 'atis-latch':
+      case 'frame-link': case 'artifact-autoreact-ledger': case 'artifact-comment-monitor': case 'started': case 'result':
+        return; // harness bookkeeping, nothing a person needs to see as a step
+      default: b.unknown(`claude:${o.type}`);
+    }
+  }
+
+  // ---------- the person, tool results, helper prompts ----------
+  user(o, src, agent, t) {
+    const b = this.b;
+    const msg = o.message || {};
+    if (o.isMeta) return;
+    if (o.isCompactSummary) {
+      b.step({ kind: 'compaction', agent, t, title: 'Memory squeezed: older steps were summarised', text: blocksText(msg.content), src });
+      return;
+    }
+    const content = typeof msg.content === 'string' ? [{ type: 'text', text: msg.content }] : Array.isArray(msg.content) ? msg.content : [];
+    const tur = o.toolUseResult;
+    let images = 0;
+    for (const c of content) {
+      if (!c) continue;
+      if (c.type === 'tool_result') this.toolResult(c, tur, src, agent, t);
+      else if (c.type === 'image') images += 1;
+      else if (c.type === 'text' && c.text) this.userText(c.text, o, src, agent, t, images);
+      else if (c.type === 'document') images += 0;
+    }
+    if (images && agent === MAIN) {
+      const last = b.steps[b.steps.length - 1];
+      if (last && last.kind === 'you') b.update(last, { meta: { images: (last.meta.images || 0) + images } });
+    }
+  }
+
+  userText(text, o, src, agent, t) {
+    const b = this.b;
+    if (INTERRUPTED.test(text.trim())) {
+      b.step({ kind: 'note', agent, t, status: 'blocked', title: 'You stopped the agent', src });
+      return;
+    }
+    const k = userTextKind(text);
+    if (!k) return;
+    if (agent !== MAIN) {
+      // A helper's first message is the job its lead handed it.
+      if (!this.helperSeen.has(agent)) {
+        this.helperSeen.add(agent);
+        const spawn = this.spawnByPrompt.get(k.text.trim());
+        const a = b.agent(agent, { parent: MAIN, task: clip(k.text, 4000), startedAt: t });
+        if (spawn) { b.link(spawn.id, agent, 'spawned'); a.spawnedBy = spawn.id; if (!a.name) a.name = spawn.meta.helperType || null; }
+        return;
+      }
+      b.step({ kind: 'note', agent, t, title: 'Message from the lead', text: k.text, src });
+      return;
+    }
+    if (k.kind === 'system') { b.step({ kind: 'note', agent, t, title: k.text, src }); return; }
+    const key = `you:${o.promptId || o.uuid || t}`;
+    const txt = k.text.trim();
+    if (this.youTexts.has(txt) && b.steps.length && b.steps[b.steps.length - 1].kind === 'you') return;
+    this.youTexts.add(txt);
+    const turnId = o.promptId || o.uuid || `t${b.turns.length + 1}`;
+    b.turn(turnId, { agent: MAIN, startedAt: t, prompt: oneLine(txt, 200) });
+    b.step({ key, kind: 'you', agent, t, turn: turnId, title: oneLine(txt, 120), text: txt, src, meta: { permissionMode: o.permissionMode || null } });
+    if (!b.run.firstPrompt) b.set('firstPrompt', oneLine(txt, 300));
+  }
+
+  toolResult(c, tur, src, agent, t) {
+    const b = this.b;
+    const s = b.get(`tool:${c.tool_use_id}`);
+    if (!s) return;
+    const text = blocksText(c.content);
+    const r = tur && typeof tur === 'object' && !Array.isArray(tur) ? tur : null;
+    let status = c.is_error ? 'failed' : 'done';
+    if (c.is_error && (DENIED.test(text) || INTERRUPTED.test(text))) status = 'blocked';
+    const patch = { status, end: t, src, output: text };
+    const meta = {};
+    if (Array.isArray(c.content)) {
+      const imgs = c.content.filter((x) => x && x.type === 'image').length;
+      if (imgs) meta.images = imgs;
+    }
+    if (r) {
+      if (r.stdout != null || r.stderr != null) patch.output = [r.stdout, r.stderr].filter((x) => x && String(x).trim()).join('\n');
+      if (r.interrupted) { patch.status = 'blocked'; meta.interrupted = true; }
+      if (r.backgroundTaskId) meta.background = r.backgroundTaskId;
+      if (r.persistedOutputPath) meta.fullOutputFile = r.persistedOutputPath;
+      if (Array.isArray(r.structuredPatch) && r.structuredPatch.length) meta.patch = r.structuredPatch.flatMap((h) => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...(h.lines || [])]).slice(0, 500);
+      if (r.type === 'create') meta.created = true;
+      if (r.file && r.file.numLines) meta.lines = r.file.numLines;
+      if (s.tool === 'WebSearch') meta.research = { query: r.query || null, pages: searchPages(r.results), seconds: r.durationSeconds || null };
+      if (s.tool === 'WebFetch') meta.research = { url: r.url || null, code: r.code || null, bytes: r.bytes || null, ms: r.durationMs || null, kept: clip(r.result || '', 3000) };
+      if (s.tool === 'TodoWrite' && Array.isArray(r.newTodos)) meta.plan = r.newTodos.map((x) => ({ text: x.content || x.activeForm || '', status: x.status || 'pending' }));
+      if (s.tool === 'AskUserQuestion' && r.answers) { meta.answers = r.answers; patch.output = Object.entries(r.answers).map(([q, a]) => `${q} → ${a}`).join('\n'); }
+      if (typeof r.runId === 'string' && /^wf_/.test(r.runId)) {
+        meta.workflowRun = r.runId; meta.workflowName = r.workflowName || null;
+        for (const a of b.agents.values()) if (a.workflow === r.runId) this.linkHelper(s, a);
+      }
+      if (r.agentId) {
+        const key = `agent-${r.agentId}`;
+        const a = b.agent(key, { parent: agent });
+        a.spawnedBy = s.id;
+        if (!a.name) a.name = s.meta.helperType || null;
+        a.state = status === 'done' ? 'done' : status === 'blocked' ? 'blocked' : 'failed';
+        a.endedAt = t;
+        b.link(s.id, key, 'spawned');
+        meta.helper = { agent: key, durationMs: r.totalDurationMs || null, tokens: r.totalTokens || null, toolUses: r.totalToolUseCount || null };
+      }
+    }
+    patch.meta = meta;
+    b.update(s, patch);
+    // The thing being made: mark its version as done (or not) now that the edit's outcome is known.
+    for (const f of s.files) if (s.sub === 'edit') b.version(f, { key: `edit:${s.id}`, t: s.t, status: patch.status === 'done' ? 'done' : patch.status, step: s.id, agent, op: s.tool === 'Write' ? (meta.created ? 'create' : 'write') : 'edit', ref: { type: s.tool === 'Write' ? 'write' : 'edit', step: s.id } });
+  }
+
+  // ---------- the agent ----------
+  assistant(o, src, agent, t) {
+    const b = this.b;
+    const msg = o.message || {};
+    if (msg.model && msg.model !== '<synthetic>') {
+      b.addModel(msg.model);
+      if (!b.agents.get(agent) || !b.agents.get(agent).model) b.agent(agent, { model: msg.model });
+    }
+    if (o.effort && (!b.agents.get(agent) || !b.agents.get(agent).effort)) b.agent(agent, { effort: typeof o.effort === 'string' ? o.effort : o.effort.level || null });
+    if (msg.id && msg.model !== '<synthetic>') this.modelCall(o, msg, src, agent, t);
+    const content = Array.isArray(msg.content) ? msg.content : typeof msg.content === 'string' ? [{ type: 'text', text: msg.content }] : [];
+    content.forEach((c, i) => {
+      if (!c) return;
+      const k = `${msg.id || o.uuid}:${i}`;
+      if (c.type === 'thinking' || c.type === 'redacted_thinking') {
+        const text = (c.thinking || '').trim();
+        if (!text) b.limit('thinking-hidden', 'Some of Claude\'s thinking was not kept as readable text, so it is shown as "thought privately".');
+        b.step({ key: `think:${k}`, kind: 'think', agent, t, title: text ? oneLine(text, 120) : 'Thought privately', text: text || null, src, meta: text ? {} : { hidden: true } });
+      } else if (c.type === 'text') {
+        const text = (c.text || '').trim();
+        if (!text || text === '(no content)') return;
+        b.step({ key: `say:${k}`, kind: 'say', agent, t, title: oneLine(text, 120), text, src });
+      } else if (c.type === 'tool_use') {
+        this.toolUse(c, src, agent, t);
+      } else b.unknown(`claude:block:${c.type}`);
+    });
+  }
+
+  modelCall(o, msg, src, agent, t) {
+    const b = this.b;
+    const key = `call:${agent}:${msg.id}`;
+    const u = msg.usage || {};
+    const usage = { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0 };
+    const prev = this.calls.get(key) || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    b.tokens({ input: usage.input - prev.input, output: usage.output - prev.output, cacheRead: usage.cacheRead - prev.cacheRead, cacheWrite: usage.cacheWrite - prev.cacheWrite });
+    this.calls.set(key, usage);
+    if (b.get(key)) { b.update(key, { end: t, meta: { tokens: usage, stop: msg.stop_reason || null } }); return; }
+    // Transcripts record when a reply was complete, not when the call began: duration needs OTel.
+    b.step({ key, kind: 'model-call', agent, t, end: t, title: modelLabel(msg.model) || 'Model call', src,
+      meta: { model: msg.model || null, requestId: o.requestId || null, tokens: usage, stop: msg.stop_reason || null, timing: 'reply-recorded' } });
+  }
+
+  toolUse(c, src, agent, t) {
+    const b = this.b;
+    const name = c.name || 'tool';
+    const input = c.input || {};
+    const d = describe(name, input);
+    const fp = input.file_path || input.notebook_path || null;
+    const files = fp ? [this.abs(fp)] : d.files.map((f) => this.abs(f));
+    const meta = {};
+    if (d.kind === 'tool' && d.sub === 'spawn-agent') {
+      meta.helperType = input.subagent_type || input.agent_type || 'helper';
+      meta.handoff = clip(input.prompt || '', 4000);
+      if (input.prompt) this.spawnByPrompt.set(String(input.prompt).trim(), null);
+    }
+    if (name === 'TodoWrite' && Array.isArray(input.todos)) meta.plan = input.todos.map((x) => ({ text: x.content || x.activeForm || '', status: x.status || 'pending' }));
+    if (name === 'ExitPlanMode' && input.plan) meta.plan = String(input.plan);
+    if (name === 'WebSearch') meta.research = { query: input.query || null, pages: [] };
+    if (d.d.command) meta.command = d.d.command;
+    const s = b.step({
+      key: `tool:${c.id}`, kind: d.kind, sub: d.sub, agent, t, status: d.kind === 'ask-you' ? 'waiting' : 'working',
+      title: d.title, detail: d.detail, tool: name, input, files, src, meta,
+    });
+    if (meta.helperType && input.prompt) this.spawnByPrompt.set(String(input.prompt).trim(), s);
+    if (d.sub === 'edit') for (const f of files) b.version(f, { key: `edit:${s.id}`, t, status: 'working', step: s.id, agent, op: name === 'Write' ? 'write' : 'edit', ref: { type: name === 'Write' ? 'write' : 'edit', step: s.id } });
+    const a = b.agents.get(agent);
+    if (a) { a.doing = s.title; b.changed.agents.add(agent); }
+  }
+
+  // ---------- harness notices ----------
+  system(o, src, agent, t) {
+    const b = this.b;
+    switch (o.subtype) {
+      case 'compact_boundary':
+        b.step({ kind: 'compaction', agent, t, title: 'Memory squeezed: older steps were summarised', src, meta: { trigger: o.compactMetadata && o.compactMetadata.trigger, tokensBefore: o.compactMetadata && o.compactMetadata.preTokens } });
+        return;
+      case 'api_error':
+        b.step({ kind: 'note', agent, t, status: 'failed', title: `The model service returned an error${o.retryAttempt ? ` (try ${o.retryAttempt} of ${o.maxRetries || '?'})` : ''}`, detail: oneLine(typeof o.error === 'string' ? o.error : JSON.stringify(o.error || ''), 200), src });
+        return;
+      case 'stop_hook_summary':
+        if (o.preventedContinuation || (o.hookErrors && o.hookErrors.length)) {
+          b.step({ kind: 'hook', agent, t, status: o.hookErrors && o.hookErrors.length ? 'failed' : 'done', title: o.preventedContinuation ? 'A hook kept the agent from stopping' : 'A stop hook reported an error', detail: oneLine(o.stopReason || (o.hookErrors || []).join('; '), 200), src });
+        }
+        return;
+      case 'local_command':
+        b.step({ kind: 'note', agent, t, title: oneLine(String(o.content || '').replace(/<[^>]+>/g, ' '), 120) || 'Ran a command', src });
+        return;
+      default:
+        if (o.level === 'error') b.step({ kind: 'note', agent, t, status: 'failed', title: oneLine(o.content || o.error || 'Error', 160), src });
+        else b.unknown(`claude:system:${o.subtype}`);
+    }
+  }
+
+  attachment(o, src, agent, t) {
+    const b = this.b;
+    const a = o.attachment || {};
+    switch (a.type) {
+      case 'queued_command': {
+        const text = String(a.prompt || '').trim();
+        if (!text || this.youTexts.has(text)) return;
+        this.youTexts.add(text);
+        b.step({ key: `you:q:${o.uuid}`, kind: 'you', sub: 'message', agent: MAIN, t, title: oneLine(text, 120), text, src, meta: { whileWorking: true } });
+        return;
+      }
+      case 'edited_text_file':
+        b.step({ kind: 'you', sub: 'edit', agent: MAIN, t, title: `You edited ${path.basename(a.filename || '')}`, files: a.filename ? [this.abs(a.filename)] : [], src });
+        return;
+      case 'hook_additional_context':
+        b.step({ kind: 'hook', agent, t, title: `${a.hookName || a.hookEvent || 'A hook'} added a note for the agent`, text: Array.isArray(a.content) ? a.content.join('\n') : a.content, src });
+        return;
+      case 'hook_non_blocking_error': case 'hook_blocking_error':
+        b.step({ kind: 'hook', agent, t, status: 'failed', title: `${a.hookName || a.hookEvent || 'A hook'} failed`, detail: oneLine(a.stderr || a.blockingError || '', 200), src, meta: { toolUseId: a.toolUseID || null } });
+        return;
+      default:
+        return; // context the harness gave the model (skills list, dates, tool lists…), not a step
+    }
+  }
+
+  // ---------- file history: the file as it was before each turn changed it ----------
+  snapshot(o, src) {
+    const snap = o.snapshot || {};
+    for (const [p, v] of Object.entries(snap.trackedFileBackups || {})) this.backup(p, v, src, o.messageId || snap.messageId);
+  }
+  delta(o, src) {
+    if (o.trackingPath && o.backup) this.backup(o.trackingPath, o.backup, src, o.messageId);
+  }
+  backup(p, v, src, messageId) {
+    if (!v || !v.backupFileName || !this.sessionId) return;
+    const t = v.backupTime ? Date.parse(v.backupTime) : null;
+    this.b.version(this.abs(p), {
+      key: `fh:${v.backupFileName}`, t, before: true, op: 'snapshot',
+      ref: { type: 'backup', session: this.sessionId, file: v.backupFileName, version: v.version || null, messageId: messageId || null },
+    });
+  }
+
+  abs(p) {
+    if (!p) return p;
+    const s = String(p);
+    if (path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s)) return s;
+    return this.b.run.cwd ? path.join(this.b.run.cwd, s) : s;
+  }
+
+  // Helper side file: subagents/agent-<id>.meta.json → its type.
+  helperMeta(agentKey, meta) {
+    if (!meta) return;
+    const a = this.b.agent(agentKey, { parent: MAIN, role: meta.agentType || null, depth: meta.spawnDepth || null, workflow: meta.workflow || null });
+    if (!a.name) a.name = meta.agentType || null;
+    if (meta.workflow) {
+      const s = this.b.steps.find((x) => x.meta.workflowRun === meta.workflow);
+      if (s) this.linkHelper(s, a);
+    }
+  }
+
+  linkHelper(step, a) {
+    if (a.spawnedBy) return;
+    a.spawnedBy = step.id;
+    this.b.link(step.id, a.id, 'spawned');
+    this.b.changed.agents.add(a.id);
+  }
+
+  // Called once everything available has been read.
+  finish({ live = false } = {}) {
+    const b = this.b;
+    for (const a of b.agents.values()) {
+      if (a.kind === 'helper' && a.state === 'working' && !live) a.state = 'done';
+      if (!a.name) a.name = a.kind === 'lead' ? 'Claude' : 'Helper';
+    }
+    if (!live) for (const s of b.steps) if (s.status === 'working' && s.kind === 'tool') b.update(s, { status: 'failed', meta: { noResult: true } });
+  }
+}
+
+module.exports = { ClaudeReader, MAIN };

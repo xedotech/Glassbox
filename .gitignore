@@ -9,3 +9,6 @@ research/**
 !research/survey.js
 !research/live/
 !research/live/*.js
+
+# Scrubbed copies of the person's real runs, made by tools/make-samples.js
+tests/samples/

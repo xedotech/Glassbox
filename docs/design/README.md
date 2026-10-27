@@ -1,5 +1,13 @@
 # Design references
 
+## Chosen: C · Studio timeline (27 Oct 2026)
+
+Picked for the rebuild because it puts the thing being made at the centre: the monitor shows the artifact at the playhead, with the thought just before each change beside it, and every agent has its own track underneath. That covers "watch it being painted, and why and when" directly. It also stays simple: each piece of information lives in exactly one place (bin, monitor, inspector, tracks). The other directions' best parts fit inside this frame without a second layout:
+- **from A:** agents as characters. Each track header carries the agent's mark, name, role, model and a live "doing now" line, and handoffs are drawn between tracks.
+- **from B:** a readable story. The inspector has a Story tab that lists, in order, what each agent thought and then did, with the evidence inline.
+
+The shared icon and agent language (`Language.dc.html`) applies unchanged.
+
 Three directions for the rebuilt Glassbox, all showing the same live run: a lead agent and three helpers building a launch page for "Tidepool", a made-up notes app. A fourth board holds the shared icon and agent language. The person picks one direction; the icon language applies to whichever is picked.
 
 The `.dc.html` files are design-canvas source: ordinary HTML with inline styles inside an `<x-dc>` wrapper. Read them for exact colours, type, spacing and layout. They are mockups (static, sample content), not app code. The person can also export each board as an image from the design page and drop the PNGs into this folder.

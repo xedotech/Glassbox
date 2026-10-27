@@ -5,7 +5,10 @@
   "main": "src/main.js",
   "scripts": {
     "start": "node src/main.js",
-    "build": "node build/build.js"
+    "build": "node build/build.js",
+    "test": "node --test tests/*.test.js",
+    "core": "node src/core/cli.js",
+    "make-samples": "node tools/make-samples.js"
   },
   "license": "MIT",
   "devDependencies": {

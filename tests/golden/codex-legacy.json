@@ -1,0 +1,58 @@
+{
+  "run": {
+    "source": "codex",
+    "title": null,
+    "aiTitle": null,
+    "firstPrompt": "Fix the typo in README.md",
+    "cwd": "C:\\work\\legacy",
+    "branch": "main",
+    "models": [
+      "gpt-5"
+    ],
+    "stats": {
+      "steps": 8,
+      "tools": 4,
+      "commands": 1,
+      "edits": 1,
+      "web": 1,
+      "errors": 0,
+      "thoughts": 1,
+      "modelCalls": 1,
+      "inputTokens": 1000,
+      "outputTokens": 60,
+      "cacheReadTokens": 200,
+      "cacheWriteTokens": 0,
+      "costUsd": null
+    },
+    "limits": [
+      "codex-reasoning",
+      "image-model"
+    ],
+    "unknown": {}
+  },
+  "agents": [
+    "main lead \"Codex\" model=gpt-5 effort=medium state=done"
+  ],
+  "turns": [
+    "t1 main done"
+  ],
+  "steps": [
+    "s1 09:00:01 you main done | Fix the typo in README.md",
+    "s2 09:00:03 think main done | I need to read README.md first.",
+    "s3 09:00:03→09:00:04 tool/command main done | cat README.md",
+    "s4 09:00:05 model-call main done | gpt-5",
+    "s5 09:00:06→09:00:06 tool/edit main done | Edit README.md [README.md]",
+    "s6 09:00:08 tool/web main done | Search the web for “readme writing style”",
+    "s7 09:00:10 tool/image-gen main done | Make an image",
+    "s8 09:00:11 say main done | Fixed the typo: \"Helo\" is now \"Hello\"."
+  ],
+  "artifacts": [
+    "README.md doc: v1:edit(done)<apply_patch",
+    "image-ig_1.png image: v1:generate(done)<image"
+  ],
+  "links": [
+    "s2 -thought-before-> s3",
+    "s5 -made-> a1",
+    "s7 -made-> a2"
+  ]
+}

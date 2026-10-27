@@ -1,20 +1,23 @@
 # Glassbox
 
-A live pane beside the chat that shows what Claude is doing, when, and how.
+The Glassbox pane beside the chat, in the same language as the Glassbox app.
 
-Every step Claude takes (running a command, reading or editing a file, searching the web, starting a helper) appears the moment it starts:
+- **The state** at the top: working, waiting for you, done, failed or blocked by you, and what is happening right now.
+- **Who is working**: Claude and each helper it starts, with one colour each for the whole session. Helpers are named by the description they were given.
+- **The timeline**: one lane per agent, one block per step on squeezed time (long pauses are shortened). Failed and blocked steps are outlined in red.
+- **Things being made**: every file Claude writes or edits, with how many versions so far. SVG files and small pictures get a thumbnail drawn from the file itself; other files show their type.
+- **Steps for this request**, each with its sign, start time and how long it took. Tap one to see its command or file, what Claude said just before it, and what came back.
+- **Open in Glassbox** opens this session in the Glassbox app, with versions you can play, research, model calls and steering.
+- **Ask me before changes** hands every step that would change something to your own approval card first. It only asks where someone can answer.
 
-- **The trace** draws each step as a pulse along a time line. Its width is how long the step took, and its colour is the kind of step: yellow for commands, green for edits, blue for reads, violet for the web, pink for helpers. A red outline means the step failed or was blocked, and a white dot marks a step still running.
-- **Now** shows the current step in plain words, the exact command or file, how long it has been running, and what Claude said just before it ("Why").
-- **Steps** lists everything in the current task with its start time (from the start of the task) and how long it took. Tap a step to see what came back, and tap **Back to live** to follow along again.
-- **Ask me before changes** hands every step that would change something (commands, edits, web actions, connected apps, helpers) to your own approval card first. Reading and searching still run on their own. It only asks where someone can answer; otherwise the step runs as usual.
+The plugin also connects Glassbox's MCP server (`glassbox_note`, and `glassbox_image` when you turn it on in Glassbox), so Claude can post a short "why" to the run. It expects Glassbox in its usual place, `%LOCALAPPDATA%\Programs\Glassbox\Glassbox.exe`.
 
 ## Use
 
-The pane opens by itself when the session starts. To open it again, type `/glassbox`.
+The pane opens by itself when a session starts. To open it again, type `/glassbox`.
 
 ## Good to know
 
-- It shows the session it runs in. It doesn't read other chats or other apps.
-- "Why" is the last thing Claude wrote before the step. It is Claude's own words, not a readout of the model's internals.
-- Clear empties the list. Nothing leaves the session.
+- It shows the session it runs in. It doesn't read other chats.
+- "Said just before" is the last thing Claude wrote before the step: Claude's own words, not a readout of the model's internals.
+- Nothing leaves your computer.

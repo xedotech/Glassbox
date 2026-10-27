@@ -1,7 +1,8 @@
 {
   "name": "glassbox",
-  "version": "0.1.0",
-  "description": "A live trace beside the chat of every step Claude takes: what it is doing, when, for how long, and why.",
+  "version": "0.2.0",
+  "description": "Glassbox beside the chat: who is working, every step with its state, the things being made, and Open in Glassbox for the full run.",
+  "author": { "name": "Glassbox" },
   "types": "./types/index.d.ts",
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png"

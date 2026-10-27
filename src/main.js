@@ -67,6 +67,13 @@ function log(...a) {
 process.on('uncaughtException', (e) => log('uncaught', e));
 process.on('unhandledRejection', (e) => log('unhandled', e));
 
+// `--open <run id>` on the command line.
+function openRunArg() {
+  const i = process.argv.indexOf('--open');
+  const v = i >= 0 ? process.argv[i + 1] : null;
+  return v && /^[\w.:-]{1,200}$/.test(v) ? v : null;
+}
+
 class App {
   constructor() {
     this.dataDir = DATA;
@@ -344,7 +351,7 @@ class App {
       }
       case '/api/pick-folder': return this.pickFolder();
       case '/api/link': if (/^https:\/\//.test(body.url || '')) openExternal(body.url); return { ok: true };
-      case '/api/open-window': this.openUi(); return { ok: true };
+      case '/api/open-window': this.openUi(typeof body.run === 'string' ? body.run : null); return { ok: true };
       case '/api/quit': setTimeout(() => this.shutdown('quit from UI'), 150); return { ok: true };
       default: return undefined;
     }
@@ -456,7 +463,7 @@ class App {
     this.accounts.status(true).catch((e) => log('accounts', e));
     log(`Glassbox ${VERSION} listening on http://127.0.0.1:${this.port}`);
     this.headless = !!process.env.GLASSBOX_NO_WINDOW;
-    if (!this.headless) this.openUi();
+    if (!this.headless) this.openUi(openRunArg());
     else log(`Open: http://127.0.0.1:${this.port}/?t=${this.token}`);
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => this.shutdown(sig));
   }
@@ -468,12 +475,13 @@ class App {
       const req = http.request({ host: '127.0.0.1', port, path: '/api/open-window', method: 'POST', headers: { 'x-glassbox-token': inst.token, 'content-type': 'application/json', host: `127.0.0.1:${port}` }, timeout: 3000 }, (res) => { res.resume(); resolve(res.statusCode === 200); });
       req.on('error', () => resolve(false));
       req.on('timeout', () => { req.destroy(); resolve(false); });
-      req.end('{}');
+      req.end(JSON.stringify({ run: openRunArg() }));
     });
   }
 
-  openUi() {
-    const url = `http://127.0.0.1:${this.port}/?t=${this.token}`;
+  // runId: open straight to that run (`Glassbox.exe --open <session id>`, used by the panel inside Claude).
+  openUi(runId = null) {
+    const url = `http://127.0.0.1:${this.port}/?t=${this.token}${runId ? `#/run/${encodeURIComponent(runId)}` : ''}`;
     const w = openWindow(url, DATA);
     this.window = w;
     log(`Opened window via ${w.kind}${w.exe ? ' ' + w.exe : ''}`);

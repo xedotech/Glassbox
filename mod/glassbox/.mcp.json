@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "glassbox": {
+      "command": "${LOCALAPPDATA}/Programs/Glassbox/Glassbox.exe",
+      "args": ["--mcp"]
+    }
+  }
+}

@@ -9,14 +9,15 @@ const PANE = {
     isFocused: false,
     bodyColumns: 60,
     placement: 'dock',
-    scroll: { offset: 0, bodyRows: 40 },
+    scroll: { offset: 0, bodyRows: 48 },
     view: {},
   },
 } as const
 
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="red"/></svg>'
 
-test('a step shows in the pane with its plain-words title, on every surface', async ($, on) => {
+test('steps show with their plain-words titles and the run state, on every surface', async ($, on) => {
   mock.clock(on, { now: 1_000_000 })
   on('command.register', () => ({ value: { command: 'glassbox' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -31,12 +32,29 @@ test('a step shows in the pane with its plain-words title, on every surface', as
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ text: /Run the tests/ })).toBeDefined()
     expect(await ui.find({ text: /Read cart\.ts/ })).toBeDefined()
-    expect(await ui.find({ text: /Done · 2 steps/ })).toBeDefined()
+    expect(await ui.find({ text: /done/i })).toBeDefined()
+    expect(await ui.find({ text: /Claude/ })).toBeDefined()
     await ui.unmount()
   }
 })
 
-test('a failed step is marked as failed, and selecting it shows what came back', async ($, on) => {
+test('a helper is named by its description and its steps are its own', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.spawn', () => ({ agentId: 'a-77', model: 'claude' }))
+  on('tool.call', () => ({ result: {}, text: 'ok' }))
+
+  await $.tool.call({ tool: 'Read', file_path: '/repo/a.ts' })
+  await $.agent.spawn({ prompt: 'Find the bug', description: 'Hunt the cart bug' } as never)
+  await $.tool.call({ tool: 'Grep', pattern: 'total', agentId: 'a-77' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Hunt the cart bug/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Search the code for “total”/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a failed step is marked as failed', async ($, on) => {
   mock.clock(on, { now: 1_000_000 })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('tool.call', () => ({ isError: true, result: 'boom', text: 'Error: tests failed' }))
@@ -44,10 +62,42 @@ test('a failed step is marked as failed, and selecting it shows what came back',
   await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Run the tests' })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const row = await ui.find({ type: 'Text', text: /Run the tests/ })
-  expect(row).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /failed/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Run the tests/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /failed/i })).toBeDefined()
   await ui.unmount()
+})
+
+test('an SVG being made gets a thumbnail and a version count', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('tool.call', () => ({ result: {}, text: 'ok' }))
+  on('fs.read', () => ({ value: SVG }))
+
+  await $.tool.call({ tool: 'Write', file_path: '/repo/logo.svg', content: SVG })
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/logo.svg', old_string: 'red', new_string: 'blue' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /THINGS BEING MADE · 1/ })).toBeDefined()
+  expect(await ui.find({ type: 'Svg' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /v2/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Open in Glassbox starts the app on this session, and says so', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: 'abc-123' }))
+  let argv: readonly string[] = []
+  on('process.run', (_, e) => { argv = (e as { argv: readonly string[] }).argv; return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'open' })
+  await ui.unmount()
+  expect(argv.join(' ')).toContain('--open abc-123')
+
+  const again = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await again.find({ type: 'Text', text: /Opening this session in Glassbox/ })).toBeDefined()
+  await again.unmount()
 })
 
 test('with no one to ask, "ask before changes" never blocks a step', async ($, on) => {

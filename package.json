@@ -1,6 +1,6 @@
 {
   "name": "glassbox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "See and steer what your AI coding agents are doing.",
   "main": "src/main.js",
   "scripts": {

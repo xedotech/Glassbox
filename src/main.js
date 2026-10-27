@@ -16,7 +16,7 @@ const { openWindow } = require('./window');
 const { RunsApi } = require('./runs-api');
 const { Otel } = require('./otel');
 
-const VERSION = '0.1.0';
+const VERSION = require('../package.json').version;
 const BASE_PORT = Number(process.env.GLASSBOX_PORT) || 4377;
 
 // The interface is built by Vite into dist/ui (npm run ui). The packaged exe carries those

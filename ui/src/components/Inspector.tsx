@@ -156,7 +156,7 @@ function StepView({ c, s }: { c: RunData; s: Step }) {
         {call && s.kind !== 'model-call' ? <><dt>Model call</dt><dd><button class="link-btn" onClick={() => pick(call!.id)}>{modelLabel(call.meta.model) || call.title}{tok ? ` · ${num(tok.input + (tok.cacheRead || 0) + (tok.cacheWrite || 0))} in · ${num(tok.output)} out` : ''}</button></dd></> : null}
         {s.kind === 'model-call' && tok ? <><dt>Tokens</dt><dd class="mono">{num(tok.input)} new in · {num(tok.cacheRead)} from cache · {num(tok.output)} out</dd><dt>Timing</dt><dd class="muted">The record shows when the reply finished, not how long the call took.</dd></> : null}
         {s.files.length ? <><dt>Files</dt><dd class="mono small">{s.files.slice(0, 6).map(base).join(', ')}{s.files.length > 6 ? ` +${s.files.length - 6}` : ''}</dd></> : null}
-        {next && next.t && s.t ? <><dt>Next</dt><dd><button class="link-btn" onClick={() => pick(next!.id)}>{oneLine(next.title, 60)}</button><span class="muted">, {dur(next.t - (s.end || s.t))} later</span></dd></> : null}
+        {next && next.t && s.t ? <><dt>Next</dt><dd><button class="link-btn" onClick={() => pick(next!.id)}>{oneLine(next.title, 60)}</button><span class="muted">{next.t - (s.end || s.t) >= 1000 ? `, ${dur(next.t - (s.end || s.t))} later` : ', right after'}</span></dd></> : null}
       </dl>
       <Raw runId={c.run.id} stepId={s.id} />
       {s.kind !== 'model-call' ? <Explain runId={c.run.id} stepId={s.id} /> : null}

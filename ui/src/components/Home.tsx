@@ -2,6 +2,7 @@
 import { useMemo, useState, useEffect } from 'preact/hooks';
 import { runs, go, loadError, settingsOpen } from '../state';
 import { Icon, Logo, SourceIcon } from '../icons';
+import { newAgentOpen } from './NewAgent';
 import { SOURCE_LABEL, ago, dayLabel, hm, modelLabel, oneLine, plural } from '../format';
 import type { RunSummary, Source } from '../types';
 
@@ -77,6 +78,7 @@ export function Home() {
           <kbd>/</kbd>
         </label>
         <span class="grow" />
+        <button class="btn primary" onClick={() => { newAgentOpen.value = true; }}><Icon name="spawn-agent" size={14} />New agent</button>
         <button class="icon-btn" title="Appearance" aria-label="Appearance" onClick={() => { settingsOpen.value = !settingsOpen.value; }}><Icon name="gear" /></button>
       </header>
       <div class="home-filters">

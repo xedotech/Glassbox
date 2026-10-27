@@ -1,11 +1,13 @@
 import { useEffect } from 'preact/hooks';
 import { effect } from '@preact/signals';
-import { route, runs, connected, loadRuns, openRun, applyDelta, prefs, loadPrefs, current, go, selected, binOpen, inspectorOpen, timelineFolded, playing, settingsOpen, backToLive, pick, readingBack, artifactOpen } from '../state';
+import { settings, route, runs, connected, loadRuns, openRun, applyDelta, prefs, loadPrefs, current, go, selected, binOpen, inspectorOpen, timelineFolded, playing, settingsOpen, backToLive, pick, readingBack, artifactOpen } from '../state';
 import { stream } from '../api';
 import { layout } from '../layout';
 import { Home } from './Home';
 import { RunView, stepNeighbour } from './RunView';
 import { Settings } from './Settings';
+import { NewAgent, newAgentOpen } from './NewAgent';
+import { onControl, onLive, onLaunch, onSettings, loadSteer, steer } from '../steer';
 import type { Prefs } from '../types';
 
 // Appearance: resolved onto <html> so every part of the page follows it.
@@ -30,6 +32,7 @@ function typing(t: EventTarget | null) {
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     if (settingsOpen.value) { settingsOpen.value = false; return; }
+    if (newAgentOpen.value) { newAgentOpen.value = false; return; }
     if (typing(e.target)) { (e.target as HTMLElement).blur(); return; }
     const L = layout.value;
     if (L.binFloats) { binOpen.value = false; return; }
@@ -58,7 +61,10 @@ export function App() {
     const stop = stream({
       runs: (d) => { runs.value = d.runs; },
       delta: (d) => applyDelta(d.id, d.d),
-      settings: (d) => { if (d && d.ui) prefs.value = { ...prefs.value, ...d.ui }; },
+      settings: (d) => { if (d && d.ui) prefs.value = { ...prefs.value, ...d.ui }; if (d) { settings.value = { ...(settings.value || {}), ...d } as any; onSettings(d); } },
+      control: onControl,
+      live: onLive,
+      launch: onLaunch,
     }, (up) => {
       // After a reconnect, catch up on anything missed.
       if (up && !connected.value) { loadRuns(); if (route.value.page === 'run') openRun(route.value.id); }
@@ -68,12 +74,13 @@ export function App() {
   }, []);
 
   const r = route.value;
-  useEffect(() => { if (r.page === 'run') openRun(r.id); else { current.value = null; document.title = 'Glassbox'; } }, [r.page === 'run' ? r.id : '']);
+  useEffect(() => { if (r.page === 'run') { openRun(r.id); loadSteer(r.id); } else { current.value = null; steer.value = null; document.title = 'Glassbox'; } }, [r.page === 'run' ? r.id : '']);
 
   return (
     <div class="app">
       {r.page === 'home' ? <Home /> : <RunView />}
       {settingsOpen.value ? <Settings /> : null}
+      {newAgentOpen.value ? <NewAgent /> : null}
       {!connected.value ? <div class="offline" role="status">Lost touch with Glassbox. Trying again…</div> : null}
     </div>
   );

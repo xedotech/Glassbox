@@ -7,6 +7,8 @@ import type { RunData } from '../state';
 import { Icon, Mark, StateBadge, stepIcon } from '../icons';
 import { base, clock, dur, oneLine, plural, stepDuration } from '../format';
 import { readable } from './RunView';
+import { pendingKeys } from './Steer';
+import { steer } from '../steer';
 import type { Step } from '../types';
 
 const WINDOW = 200;
@@ -30,8 +32,9 @@ function chapters(c: RunData): Chapter[] {
   const lead = c.agentOrder[0];
   const out: Chapter[] = [];
   let cur: Chapter = { key: 'start', you: null, items: [] };
+  const held = pendingKeys(); // shown as a card in the steering bar instead
   for (const s of c.steps) {
-    if (!readable(s)) continue;
+    if (!readable(s) || (s.key && held.has(s.key.replace(/^tool:/, '')))) continue;
     if (s.kind === 'you' && s.agent === lead && !s.meta.whileWorking) {
       if (cur.you || cur.items.length) out.push(cur);
       cur = { key: s.id, you: s, items: [] };
@@ -121,7 +124,7 @@ export function Story({ c }: { c: RunData }) {
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState('');
   const r = rev.value;
-  const chs = useMemo(() => chapters(c), [c, r]);
+  const chs = useMemo(() => chapters(c), [c, r, steer.value && steer.value.control.pending.length]);
   const sel = selected.value;
   const selChapter = sel ? chs.find((ch) => ch.you?.id === sel || ch.items.some((s) => s.id === sel)) : null;
 

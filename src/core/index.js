@@ -92,6 +92,8 @@ class Core extends EventEmitter {
     this.scanTimer = setInterval(() => this.scan(), 4000);
     this.tailTimer = setInterval(() => this.tailAll(), 500);
   }
+  scanSoon() { clearTimeout(this.soon); this.soon = setTimeout(() => this.scan(), 200); }
+
   stop() { clearInterval(this.scanTimer); clearInterval(this.tailTimer); this.db.close(); if (this.watcher) this.watcher.close(); if (this.cache) try { this.cache.close(); } catch { /* ignore */ } }
 
   // A change Glassbox's own watcher saw (a file, or a page snapshot): add it to the open run.

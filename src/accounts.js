@@ -4,6 +4,7 @@
 // terminal, then asks each tool whether it is signed in.
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { findExe, runTool, openTerminal, IS_WIN, IS_MAC, claudeDir, codexDir } = require('./util');
 
 const INSTALL = {
@@ -16,7 +17,23 @@ const INSTALL = {
 class Accounts {
   constructor(app) { this.app = app; this.cache = null; this.cacheAt = 0; this.inflight = null; }
 
-  exe(agent) { return findExe(agent === 'codex' ? 'codex' : 'claude'); }
+  // On PATH first; then the copies the desktop apps keep for themselves (on Windows neither
+  // is on PATH when Claude Code comes with the Claude app and Codex with the Codex app).
+  exe(agent) {
+    const name = agent === 'codex' ? 'codex' : 'claude';
+    const onPath = findExe(name);
+    if (onPath || !IS_WIN) return onPath;
+    const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const newest = (paths) => paths.map((p) => { try { return [p, fs.statSync(p).mtimeMs]; } catch { return null; } }).filter(Boolean).sort((a, b) => b[1] - a[1]).map((x) => x[0])[0] || null;
+    const ls = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
+    if (name === 'codex') return newest(ls(path.join(local, 'OpenAI', 'Codex', 'bin')).map((h) => path.join(local, 'OpenAI', 'Codex', 'bin', h, 'codex.exe')));
+    const found = [];
+    for (const pkg of ls(path.join(local, 'Claude-Data')).filter((d) => /^claude_/.test(d))) {
+      const base = path.join(local, 'Claude-Data', pkg, 'claude-code');
+      for (const ver of ls(base)) for (const h of ls(path.join(base, ver))) found.push(path.join(base, ver, h, 'claude.exe'));
+    }
+    return newest(found);
+  }
 
   async claudeStatus() {
     const exe = this.exe('claude');

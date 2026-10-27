@@ -1,15 +1,30 @@
 'use strict';
-// Live control for Claude Code through its official HTTP hooks: knows what a session is
-// doing right now, can hold the next action (pause / step), deliver your messages into
+// Live control for Claude Code and Codex through their official hooks: knows what a session
+// is doing right now, can hold the next action (pause / step), deliver your messages into
 // the agent's context, block an action with a note, and answer permission prompts.
+//
+// The hooks are command hooks running Glassbox's own small hook command (hook-shim.js), which
+// forwards to this server and stays silent when Glassbox isn't running. (0.1 used HTTP hooks,
+// which logged an error on every tool call while Glassbox was closed; installing replaces them.)
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
-const { claudeDir, writeJsonAtomic, oneLine } = require('./util');
+const { claudeDir, codexDir, writeJsonAtomic, oneLine } = require('./util');
 const { describeTool } = require('./tools');
 
 const MARK = '/glassbox-hook';
+const ARG = '--glassbox-hook';
+
+// The command that runs the hook shim: the installed exe, or node + entry.js from source.
+function hookCommand() {
+  let isSea = false;
+  try { isSea = require('node:sea').isSea(); } catch { /* not packaged */ }
+  const q = (s) => `"${s}"`;
+  return isSea ? `${q(process.execPath)} ${ARG}` : `${q(process.execPath)} ${q(path.join(__dirname, 'entry.js'))} ${ARG}`;
+}
+
+const ours = (h) => !!h && ((typeof h.url === 'string' && h.url.includes(MARK)) || (typeof h.command === 'string' && h.command.includes(ARG)));
 
 class Control extends EventEmitter {
   constructor(app) {
@@ -20,12 +35,12 @@ class Control extends EventEmitter {
   }
 
   get settingsPath() { return path.join(claudeDir(), 'settings.json'); }
-  hookUrl() { return `http://127.0.0.1:${this.app.port}${MARK}?k=${this.app.config.hookKey}`; }
+  get codexHooksPath() { return path.join(codexDir(), 'hooks.json'); }
 
   hooksObject() {
-    const url = this.hookUrl();
-    const hold = { type: 'http', url, timeout: 3600 };
-    const quick = { type: 'http', url, timeout: 15 };
+    const command = hookCommand();
+    const hold = { type: 'command', command, timeout: 3600 };
+    const quick = { type: 'command', command, timeout: 15 };
     return {
       PreToolUse: [{ matcher: '*', hooks: [hold] }],
       PermissionRequest: [{ matcher: '*', hooks: [hold] }],
@@ -52,26 +67,23 @@ class Control extends EventEmitter {
     }
   }
 
+  // Remove Glassbox's own entries (0.1's HTTP hooks or the current command hooks), nothing else.
   static strip(hooks) {
     const out = {};
     for (const [ev, groups] of Object.entries(hooks || {})) {
       if (!Array.isArray(groups)) { out[ev] = groups; continue; }
-      const kept = groups.map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => !(h && typeof h.url === 'string' && h.url.includes(MARK))) }))
-        .filter((g) => g.hooks.length);
+      const kept = groups.map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => !ours(h)) })).filter((g) => g.hooks.length);
       if (kept.length) out[ev] = kept;
     }
     return out;
   }
 
-  installedUrl() {
-    try {
-      const { data } = this.readSettings();
-      for (const groups of Object.values(data.hooks || {})) {
-        for (const g of Array.isArray(groups) ? groups : []) for (const h of g.hooks || []) if (h && typeof h.url === 'string' && h.url.includes(MARK)) return h.url;
-      }
-    } catch { /* unreadable */ }
+  static installedIn(hooks) {
+    for (const groups of Object.values(hooks || {})) for (const g of Array.isArray(groups) ? groups : []) for (const h of g.hooks || []) if (ours(h)) return h.command || h.url;
     return null;
   }
+
+  installedUrl() { try { return Control.installedIn(this.readSettings().data.hooks); } catch { return null; } }
   isInstalled() { return !!this.installedUrl(); }
 
   install() {
@@ -92,10 +104,47 @@ class Control extends EventEmitter {
     writeJsonAtomic(this.settingsPath, next);
   }
 
-  // Keep the installed URL pointing at the port this copy of Glassbox is using.
+  // Keep the installed hooks pointing at this copy of Glassbox (and replace 0.1's HTTP hooks).
   refreshInstall() {
     const u = this.installedUrl();
-    if (u && u !== this.hookUrl()) { try { this.install(); } catch { /* leave as is */ } }
+    if (u && u !== hookCommand()) { try { this.install(); } catch { /* leave as is */ } }
+    const c = this.codexInstalled();
+    if (c && c !== hookCommand()) { try { this.installCodex(); } catch { /* leave as is */ } }
+  }
+
+  // ---------- Codex: $CODEX_HOME/hooks.json, same shape as Claude's ----------
+  readCodexHooks() {
+    const f = this.codexHooksPath;
+    if (!fs.existsSync(f)) return { data: {}, raw: null };
+    const raw = fs.readFileSync(f, 'utf8');
+    try { return { data: raw.trim() ? JSON.parse(raw) : {}, raw }; } catch {
+      const e = new Error('Your Codex hooks.json has a formatting error, so Glassbox left it untouched.'); e.userFacing = true; throw e;
+    }
+  }
+  codexHooksObject() {
+    const command = hookCommand();
+    const h = (timeout) => ({ type: 'command', command, commandWindows: command, timeout });
+    const evs = { PreToolUse: 3600, PermissionRequest: 3600, PostToolUse: 15, UserPromptSubmit: 15, Stop: 15, SubagentStart: 15, SubagentStop: 15, SessionStart: 15, SessionEnd: 3 };
+    return Object.fromEntries(Object.entries(evs).map(([ev, t]) => [ev, [{ hooks: [h(t)] }]]));
+  }
+  codexInstalled() { try { return Control.installedIn(this.readCodexHooks().data.hooks); } catch { return null; } }
+  installCodex() {
+    const { data, raw } = this.readCodexHooks();
+    const backup = this.codexHooksPath + '.before-glassbox';
+    if (raw != null && !fs.existsSync(backup)) fs.writeFileSync(backup, raw);
+    const hooks = Control.strip(data.hooks);
+    for (const [ev, groups] of Object.entries(this.codexHooksObject())) hooks[ev] = [...(hooks[ev] || []), ...groups];
+    writeJsonAtomic(this.codexHooksPath, { ...data, hooks });
+  }
+  uninstallCodex() {
+    if (!fs.existsSync(this.codexHooksPath)) return;
+    const { data } = this.readCodexHooks();
+    const hooks = Control.strip(data.hooks);
+    // Glassbox made the file and nothing else is in it: remove it, as it was before.
+    if (!Object.keys(hooks).length && Object.keys(data).every((k) => k === 'hooks' || k === 'description')) { fs.unlinkSync(this.codexHooksPath); return; }
+    const next = { ...data };
+    if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
+    writeJsonAtomic(this.codexHooksPath, next);
   }
 
   // Settings file passed to sessions Glassbox starts itself, so they are controllable even
@@ -317,4 +366,4 @@ function deny(reason) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
 }
 
-module.exports = { Control, MARK };
+module.exports = { Control, MARK, ARG, hookCommand };

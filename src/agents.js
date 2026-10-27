@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnTool, runTool, killTree, clip, oneLine, IS_WIN } = require('./util');
+const { CodexApp } = require('./codex-app');
 
 const SCENE_SHAPE = `{
   "kind": "experiment | investigation | edit | debugging | planning | research | setup | other",
@@ -39,7 +40,7 @@ class Agents {
   publicLaunch(sid) {
     const l = this.launched.get(sid);
     if (!l) return null;
-    return { sessionId: sid, agent: l.agent, state: l.state, mode: l.mode, cwd: l.cwd, startedAt: l.startedAt, error: l.error || null, lastResult: l.lastResult || null, canFollowUp: l.agent === 'claude' };
+    return { sessionId: sid, agent: l.agent, state: l.state, mode: l.mode, cwd: l.cwd, startedAt: l.startedAt, error: l.error || null, lastResult: l.lastResult || null, canFollowUp: l.agent === 'claude' || !!(l.app && l.proc) };
   }
   setState(sid, patch) {
     const l = this.launched.get(sid);
@@ -120,48 +121,63 @@ class Agents {
     return { sessionId: sid };
   }
 
-  launchCodex(exe, cwd, prompt, mode) {
+  // Codex through its app-server: live items, approvals answered in Glassbox, and messages
+  // that join the running turn. Approvals: "ask" asks before anything not known to be safe,
+  // "edits" lets it change the folder and asks for more, "full" never asks.
+  async launchCodex(exe, cwd, prompt, mode) {
     const sandbox = mode === 'full' ? 'danger-full-access' : mode === 'edits' ? 'workspace-write' : 'read-only';
-    const tmp = `pending-${crypto.randomUUID()}`;
+    const approvalPolicy = mode === 'full' ? 'never' : mode === 'edits' ? 'on-request' : 'untrusted';
     const l = { agent: 'codex', exe, cwd, mode: mode || 'ask', state: 'starting', startedAt: Date.now(), prompt };
-    const child = spawnTool(exe, ['exec', '--json', '--skip-git-repo-check', '--sandbox', sandbox, '-'], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: !IS_WIN });
-    child.__group = !IS_WIN;
-    l.proc = child;
-    let sid = tmp;
-    this.launched.set(tmp, l);
-    return new Promise((resolve) => {
-      let buf = '', errTail = '', settled = false;
-      const settle = () => { if (!settled) { settled = true; resolve({ sessionId: sid }); } };
-      setTimeout(settle, 12000);
-      child.stdout.on('data', (d) => {
-        buf += d;
-        let i;
-        while ((i = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, i); buf = buf.slice(i + 1);
-          let o; try { o = JSON.parse(line); } catch { continue; }
-          if (o.type === 'thread.started' && o.thread_id) {
-            this.launched.delete(tmp); sid = o.thread_id; this.launched.set(sid, l);
-            this.app.registerLaunched(sid, 'codex', cwd, prompt);
-            this.setState(sid, { state: 'working' });
-            settle();
-          } else if (o.type === 'turn.completed') this.setState(sid, { state: 'idle' });
-          else if (o.type === 'turn.failed' || o.type === 'error') this.setState(sid, { error: oneLine((o.error && o.error.message) || o.message || 'Codex reported an error', 300) });
-        }
-      });
-      child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-4000); });
-      child.stdin.on('error', () => {});
-      child.on('error', (e) => { this.setState(sid, { state: 'exited', error: e.message }); settle(); });
-      child.on('close', (code) => {
-        l.proc = null;
-        this.setState(sid, { state: 'exited', error: code ? (errTail.trim().split('\n').slice(-4).join('\n') || `Exited with code ${code}`) : l.error || null });
-        settle();
-      });
-      child.stdin.end(String(prompt));
+    const app = l.app = new CodexApp(exe, cwd);
+    l.proc = app.start();
+    let sid = null;
+    app.on('exit', (error) => {
+      l.proc = null;
+      if (sid) { this.setState(sid, { state: 'exited', error: error || null }); this.app.control.setLive(sid, { state: 'ended', tool: null, note: error ? 'Stopped with an error' : 'Session ended' }); }
     });
+    try { sid = await app.open({ sandbox, approvalPolicy }); } catch (e) {
+      try { killTree(l.proc); } catch { /* gone */ }
+      throw Object.assign(new Error(`Codex didn't start: ${e.message}${app.errTail ? ' — ' + oneLine(app.errTail, 200) : ''}`), { userFacing: true });
+    }
+    this.launched.set(sid, l);
+    this.app.control.ctl(sid).approveHere = true;
+    this.app.registerLaunched(sid, 'codex', cwd, prompt);
+    app.on('notification', (method, p) => {
+      if (method === 'turn/started') { this.setState(sid, { state: 'working' }); this.app.control.setLive(sid, { state: 'thinking', note: null }); }
+      else if (method === 'turn/completed') {
+        const failed = p.turn && p.turn.status === 'failed';
+        this.setState(sid, { state: 'idle', error: failed ? oneLine((p.turn.error && p.turn.error.message) || 'The turn failed', 300) : null });
+        this.app.control.setLive(sid, { state: 'idle', tool: null, note: failed ? 'Finished with an error' : 'Finished — send a follow-up any time' });
+      } else if (method === 'item/started' && p.item && /commandExecution|fileChange|mcpToolCall|webSearch/.test(p.item.type)) {
+        this.app.control.setLive(sid, { state: 'tool', tool: { name: p.item.type, title: p.item.command || p.item.type, cat: p.item.type === 'fileChange' ? 'edit' : p.item.type === 'webSearch' ? 'web' : 'run', since: Date.now() }, note: null });
+      }
+      if (method === 'item/completed' || method === 'turn/completed') this.app.runs.core.scanSoon();
+    });
+    // Approval requests become permission cards in Glassbox, answered by the person.
+    app.on('request', async (method, p, reply) => {
+      if (!/requestApproval$|Approval$/.test(method)) return reply({});
+      const file = /fileChange|applyPatch/i.test(method);
+      const body = { tool_name: file ? 'apply_patch' : 'shell', tool_input: file ? { input: p.reason || 'Change files' } : { command: p.command || '' }, tool_use_id: p.itemId || `${method}:${Date.now()}` };
+      this.app.control.setLive(sid, { state: 'permission', note: `Needs your OK: ${file ? 'change files' : oneLine(p.command || 'run a command', 80)}` });
+      const r = await this.app.control.hold(sid, 'permission', body, null, 'approval');
+      this.app.control.setLive(sid, { state: 'tool', note: null });
+      if (r && r.decision === 'allow') return reply({ decision: 'accept' });
+      reply({ decision: 'decline' });
+      if (r && r.note) app.say(`The user declined that in Glassbox and said: "${r.note}"`).catch(() => {});
+    });
+    await app.say(prompt);
+    this.setState(sid, { state: 'working' });
+    this.app.control.setLive(sid, { state: 'thinking', note: 'Starting…', tool: null });
+    return { sessionId: sid };
   }
 
   followUp(sid, text) {
     const l = this.launched.get(sid);
+    if (l && l.agent === 'codex' && l.app && l.proc) {
+      l.app.say(text).catch(() => {});
+      this.setState(sid, { state: 'working' });
+      return true;
+    }
     if (!l || l.agent !== 'claude') return false;
     if (!l.proc) {
       // The process ended: pick the same conversation back up.

@@ -97,6 +97,7 @@ class App {
     if (!this.hookSessions.has(sid)) this.hookSessions.set(sid, { transcriptPath, cwd, firstAt: Date.now() });
     // A hook can arrive before the next folder scan has seen the session's log file.
     if (!this.store.sessions.has(sid) || (transcriptPath && !this.store.files.has(transcriptPath))) this.store.scanSoon();
+    if (!this.runs.core.runs.has(sid)) this.runs.core.scanSoon();
   }
 
   registerLaunched(sid, agent, cwd, prompt) {
@@ -121,7 +122,7 @@ class App {
 
   settingsPayload() {
     return {
-      liveControl: this.control.isInstalled(), answerPromptsHere: !!this.config.answerPromptsHere,
+      liveControl: this.control.isInstalled(), codexControl: !!this.control.codexInstalled(), answerPromptsHere: !!this.config.answerPromptsHere,
       platform: process.platform, version: VERSION, port: this.port,
       paths: { claude: path.join(claudeDir(), 'projects'), codex: path.join(codexDir(), 'sessions'), data: DATA, settings: this.control.settingsPath },
       recentCwds: this.config.recentCwds || [],
@@ -240,6 +241,7 @@ class App {
     if (get && p === '/api/stream') return this.stream(req, url) || null;
     if (get) { const j = this.runs.get(p, url); if (j !== undefined) return { __json: j }; }
     if (get && p === '/api/settings') return this.settingsPayload();
+    if (get && p === '/api/steer') return { control: this.control.publicCtl(sid), live: this.control.liveFor(sid), launch: this.agents.publicLaunch(sid), liveControl: this.control.isInstalled(), codexControl: !!this.control.codexInstalled() };
     if (get && p === '/api/state') {
       this.accounts.status(false).catch((e) => log('accounts', e));
       return { sessions: this.sessionsPayload(), settings: this.settingsPayload(), accounts: this.accounts.cache };
@@ -267,6 +269,13 @@ class App {
         const text = String(body.text || '').trim();
         if (!text) throw Object.assign(new Error('Write a message first.'), { userFacing: true });
         const launch = this.agents.publicLaunch(sid);
+        // A Codex agent Glassbox started takes messages straight into its running turn.
+        if (launch && launch.agent === 'codex' && launch.canFollowUp) {
+          const m = this.control.queueMessage(sid, text, 'next');
+          this.control.markDelivered(sid, [m], 'sent to Codex');
+          this.agents.followUp(sid, text);
+          return { ok: true, delivered: true };
+        }
         if (launch && launch.agent === 'claude' && (launch.state === 'idle' || launch.state === 'exited')) {
           const m = this.control.queueMessage(sid, text, 'next');
           this.control.markDelivered(sid, [m], 'sent as a follow-up');
@@ -278,8 +287,10 @@ class App {
         return { ok: true, delivered: false };
       }
       case '/api/livecontrol':
-        if (body.on) this.control.install(); else this.control.uninstall();
-        this.config.liveControl = !!body.on; this.saveConfig();
+        // One switch per agent: Claude Code (settings.json hooks) or Codex (hooks.json).
+        if (body.agent === 'codex') { if (body.on) this.control.installCodex(); else this.control.uninstallCodex(); this.config.codexControl = !!body.on; }
+        else { if (body.on) this.control.install(); else this.control.uninstall(); this.config.liveControl = !!body.on; }
+        this.saveConfig();
         this.broadcast('settings', this.settingsPayload());
         return this.settingsPayload();
       case '/api/settings':
@@ -406,6 +417,9 @@ class App {
     this.runs.start();
     if (this.config.liveControl) {
       try { if (this.control.isInstalled()) this.control.refreshInstall(); else this.control.install(); } catch (e) { log('live control', e); }
+    }
+    if (this.config.codexControl) {
+      try { if (this.control.codexInstalled()) this.control.refreshInstall(); else this.control.installCodex(); } catch (e) { log('codex control', e); }
     }
     this.accounts.status(true).catch((e) => log('accounts', e));
     log(`Glassbox ${VERSION} listening on http://127.0.0.1:${this.port}`);

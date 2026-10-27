@@ -12,6 +12,8 @@ import { Story } from './Story';
 import { Monitor } from './Monitor';
 import { Inspector } from './Inspector';
 import { Timeline } from './Timeline';
+import { Steer } from './Steer';
+import { newAgentOpen } from './NewAgent';
 import type { Step } from '../types';
 
 // Steps a person reads: not model-call bookkeeping, hooks, or thinking that wasn't kept.
@@ -94,7 +96,8 @@ function TopBar({ c }: { c: RunData }) {
         <button class={`icon-btn ${!L.folded ? 'on' : ''}`} title="Timeline ( T )" aria-label="Show or fold the timeline" aria-pressed={!L.folded} onClick={() => { readingBack.value = false; timelineFolded.value = !L.folded; }}><Icon name="bottomPanel" /></button>
         <button class={`icon-btn ${L.inspShown ? 'on' : ''}`} title="Details ( ] )" aria-label="Show or hide details" aria-pressed={L.inspShown} onClick={() => { inspectorOpen.value = !L.inspShown; }}><Icon name="rightPanel" /></button>
       </span>
-      <button class="icon-btn" title="Appearance" aria-label="Appearance" onClick={() => { settingsOpen.value = !settingsOpen.value; }}><Icon name="gear" /></button>
+      <button class="icon-btn" title="Start an agent" aria-label="Start an agent" onClick={() => { newAgentOpen.value = true; }}><Icon name="spawn-agent" /></button>
+      <button class="icon-btn" title="Appearance and live control" aria-label="Appearance and live control" onClick={() => { settingsOpen.value = !settingsOpen.value; }}><Icon name="gear" /></button>
     </header>
   );
 }
@@ -124,7 +127,8 @@ export function RunView() {
       <TopBar c={c} />
       {L.binShown ? <aside class={`bin ${L.binFloats ? 'floating' : ''}`} style={L.binFloats ? { width: `${L.binW}px` } : undefined} aria-label="Things being made"><Bin c={c} /></aside> : null}
       <section class="middle" aria-label={artifactOpen.value ? 'Monitor' : 'Story'}>
-        {artifactOpen.value && c.artifacts.get(artifactOpen.value) ? <Monitor c={c} a={c.artifacts.get(artifactOpen.value)!} /> : <Story c={c} />}
+        <div class="middle-main">{artifactOpen.value && c.artifacts.get(artifactOpen.value) ? <Monitor c={c} a={c.artifacts.get(artifactOpen.value)!} /> : <Story c={c} />}</div>
+        <Steer c={c} />
       </section>
       {L.inspShown ? <aside class={`inspector ${L.inspFloats ? 'floating' : ''}`} style={L.inspFloats ? { width: `${L.inspW}px` } : undefined} aria-label="Details"><Inspector c={c} /></aside> : null}
       <section class={`timeline ${L.folded ? 'folded' : ''}`} aria-label="Timeline"><Timeline c={c} folded={L.folded} /></section>

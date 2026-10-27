@@ -24,8 +24,9 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   const settings = JSON.parse(fs.readFileSync(SP + '/fx/home/.claude/settings.json', 'utf8'));
   ok(settings.model === 'opus' && settings.permissions.allow[0] === 'Bash(npm test *)', 'other settings kept');
   ok(settings.hooks.PostToolUse.some((g) => g.hooks.some((h) => h.command === 'prettier --write')), 'user hook kept');
-  const url = settings.hooks.PreToolUse[0].hooks[0].url;
-  ok(/^http:\/\/127\.0\.0\.1:4377\/glassbox-hook\?k=/.test(url) && settings.hooks.PreToolUse[0].hooks[0].type === 'http', 'http hook installed: ' + url.replace(/k=.*/, 'k=…'));
+  const pre = settings.hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => h.command && h.command.includes('--glassbox-hook'));
+  ok(!!pre && pre.type === 'command', 'command hook installed: ' + (pre && pre.command));
+  const url = 'http://127.0.0.1:4377/glassbox-hook?k=' + cfg.hookKey; // where the hook command forwards to
   ok(fs.existsSync(SP + '/fx/home/.claude/settings.json.before-glassbox'), 'backup written');
   const hookPath = url.replace('http://127.0.0.1:4377', '');
   const hook = (b, opts) => req(hookPath, { ...base, ...b }, {}, opts);
@@ -41,7 +42,7 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   let t0 = Date.now();
   const held = hook({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: '/home/ada/projects/shop-api/src/cart.ts', old_string: 'a', new_string: 'b' }, tool_use_id: 'tu2' });
   await sleep(400);
-  let sess = await get('/api/session?id=' + SID);
+  let sess = await get('/api/steer?id=' + SID);
   ok(sess.control.paused && sess.control.pending.length === 1 && sess.control.pending[0].title === 'Edit cart.ts', 'held action visible as pending: ' + JSON.stringify(sess.control.pending.map((p) => p.title)));
   ok(sess.live.state === 'held', 'live state is held');
   await api('/api/decide', { sid: SID, key: 'tu2', decision: 'allow' });
@@ -58,13 +59,13 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   const held3 = hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/a' }, tool_use_id: 'tu4' });
   await sleep(200);
   await api('/api/control', { sid: SID, action: 'step' });
-  r = await held3; sess = await get('/api/session?id=' + SID);
+  r = await held3; sess = await get('/api/steer?id=' + SID);
   ok(r.body === null && sess.control.paused, 'step lets one action through and stays paused');
 
   // duplicate hook calls for the same tool (global + launch settings) share one decision
   const d1 = hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/b' }, tool_use_id: 'tu5' });
   const d2 = hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/b' }, tool_use_id: 'tu5' });
-  await sleep(200); sess = await get('/api/session?id=' + SID);
+  await sleep(200); sess = await get('/api/steer?id=' + SID);
   ok(sess.control.pending.length === 1, 'duplicate calls → one pending item');
   await api('/api/control', { sid: SID, action: 'resume' });
   const [x1, x2] = await Promise.all([d1, d2]); ok(x1.body === null && x2.body === null, 'resume releases all held calls');
@@ -73,25 +74,25 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   await api('/api/control', { sid: SID, action: 'pause' });
   let cr; const p = hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'sleep 1' }, tool_use_id: 'tu6' }, { onReq: (q) => { cr = q; } }).catch(() => 'aborted');
   await sleep(250); cr.destroy(); await p; await sleep(250);
-  sess = await get('/api/session?id=' + SID);
+  sess = await get('/api/steer?id=' + SID);
   ok(sess.control.pending.length === 0, 'aborted hook call removes the pending item');
   await api('/api/control', { sid: SID, action: 'resume' });
 
   // auto-pause triggers
   await api('/api/control', { sid: SID, action: 'autopause', cats: ['run', 'bogus'] });
-  sess = await get('/api/session?id=' + SID);
+  sess = await get('/api/steer?id=' + SID);
   ok(JSON.stringify(sess.control.autoPause) === '["run"]', 'auto-pause before commands set (unknown kinds dropped): ' + JSON.stringify(sess.control.autoPause));
   r = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/c' }, tool_use_id: 'tu20' });
   ok(r.body === null, 'auto-pause on commands: a read goes straight through');
   const ap = hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'make deploy' }, tool_use_id: 'tu21' });
-  await sleep(200); sess = await get('/api/session?id=' + SID);
+  await sleep(200); sess = await get('/api/steer?id=' + SID);
   ok(sess.control.pending.length === 1 && sess.control.pending[0].reason === 'auto' && sess.control.pending[0].cat === 'run' && !sess.control.paused, 'a command is held automatically (reason auto, session not paused)');
   ok(sess.live.state === 'held' && /Auto-paused before/.test(sess.live.note || ''), 'live line says auto-paused: ' + (sess.live && sess.live.note));
   await api('/api/decide', { sid: SID, key: 'tu21', decision: 'allow' });
   r = await ap; ok(r.body === null, 'allowed → the command goes ahead');
   await api('/api/control', { sid: SID, action: 'autopause', cats: ['any'] });
   const ap2 = hook({ hook_event_name: 'PreToolUse', tool_name: 'Grep', tool_input: { pattern: 'TODO' }, tool_use_id: 'tu22' });
-  await sleep(200); sess = await get('/api/session?id=' + SID);
+  await sleep(200); sess = await get('/api/steer?id=' + SID);
   ok(sess.control.pending.length === 1, 'auto-pause before every action holds even a search');
   await api('/api/decide', { sid: SID, key: 'tu22', decision: 'block', note: 'no need to search' });
   r = await ap2; ok(r.body && r.body.hookSpecificOutput.permissionDecision === 'deny' && /no need to search/.test(r.body.hookSpecificOutput.permissionDecisionReason), 'blocking an auto-paused action → deny with note');
@@ -119,7 +120,7 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   ok(r.body === null, 'PermissionRequest left to the terminal by default');
   await api('/api/settings', { answerPromptsHere: true });
   const pr = hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'git push' }, tool_use_id: 'tu11' });
-  await sleep(200); sess = await get('/api/session?id=' + SID);
+  await sleep(200); sess = await get('/api/steer?id=' + SID);
   ok(sess.control.pending.length === 1 && sess.control.pending[0].kind === 'permission', 'permission prompt shown in Glassbox');
   await api('/api/decide', { sid: SID, key: 'tu11', decision: 'allow' });
   r = await pr; ok(r.body && r.body.hookSpecificOutput.decision.behavior === 'allow', 'Allow → behavior allow');

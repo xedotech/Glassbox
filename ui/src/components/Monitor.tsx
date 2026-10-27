@@ -160,14 +160,16 @@ function Stage({ kind, run, a, v, prevV, mode, mix, livePage, canRender }: { kin
 // ---------- image-model card: prompt → revised prompt → inputs → final ----------
 function ImageCard({ c, v }: { c: RunData; v: V }) {
   const s = v.step ? fullStep(c.byId.get(v.step)) : null;
+  const gb = !!(s && /glassbox_image$/.test(s.tool || ''));
   return (
     <div class="image-card">
-      <div class="ic-step"><span class="label">Prompt the agent wrote</span><p class="muted">Not recorded. Codex keeps only the prompt after the image model rewrote it.</p></div>
+      <div class="ic-step"><span class="label">Prompt the agent wrote</span>{s && s.meta.prompt ? <p class="ic-prompt">{oneLine(String(s.meta.prompt), 600)}</p> : <p class="muted">Not recorded. Codex keeps only the prompt after the image model rewrote it.</p>}</div>
       <Icon name="chev" size={16} />
-      <div class="ic-step"><span class="label">Prompt as the model rewrote it</span><p class="ic-prompt">{s && s.meta.revisedPrompt ? oneLine(s.meta.revisedPrompt, 600) : '—'}</p></div>
+      <div class="ic-step"><span class="label">Prompt as the model rewrote it</span>{s && s.meta.revisedPrompt ? <p class="ic-prompt">{oneLine(s.meta.revisedPrompt, 600)}</p> : <p class="muted">{gb ? 'None: this model uses the prompt as given.' : '—'}</p>}</div>
       <Icon name="chev" size={16} />
       <div class="ic-step"><span class="label">Reference images</span><p class="muted">{s && s.meta.images ? plural(s.meta.images, 'image') : 'None recorded.'}</p></div>
-      <p class="honest">The image model's drawing process isn't recorded anywhere: there are no in-between pictures, only the final one.</p>
+      {gb ? <p class="honest">{s && s.meta.previews ? `Made through Glassbox's image tool, which kept ${plural(s.meta.previews as number, 'real preview')} the model sent while drawing. Step back through the versions to see them.` : "Made through Glassbox's image tool. The model sent no previews this time."}</p>
+        : <p class="honest">The image model's drawing process isn't recorded anywhere: there are no in-between pictures, only the final one.</p>}
     </div>
   );
 }
@@ -240,14 +242,14 @@ export function Monitor({ c, a }: { c: RunData; a: Artifact }) {
         <div class="version-info">
           <div class="version-h">
             <Mark agent={maker} size={13} /><b>{maker ? maker.name : 'Agent'}</b>
-            <span class="muted">{cur.op === 'create' ? 'created it' : cur.op === 'write' ? 'wrote it' : cur.op === 'delete' ? 'deleted it' : cur.op === 'generate' ? 'made it with an image model' : cur.op === 'changed' ? (cmd ? 'changed it with a command' : 'it changed on disk') : cur.op === 'snapshot' ? 'Glassbox took this picture of the running page' : 'changed it'} at <span class="mono">{clock(cur.t)}</span>{step && step.end && step.t ? ` · took ${dur(step.end - step.t)}` : ''}</span>
+            <span class="muted">{cur.op === 'create' ? 'created it' : cur.op === 'write' ? 'wrote it' : cur.op === 'delete' ? 'deleted it' : cur.op === 'generate' ? 'made it with an image model' : cur.op === 'preview' ? 'the image model showed this while drawing (a real preview it streamed back)' : cur.op === 'changed' ? (cmd ? 'changed it with a command' : 'it changed on disk') : cur.op === 'snapshot' ? 'Glassbox took this picture of the running page' : 'changed it'} at <span class="mono">{clock(cur.t)}</span>{step && step.end && step.t ? ` · took ${dur(step.end - step.t)}` : ''}</span>
             {cur.status !== 'exact' && cur.note ? <span class="muted small" title={cur.note}>· {oneLine(cur.note, 90)}</span> : null}
             <span class="grow" />
             {step ? <button class="link-btn" onClick={() => pick(step.id)}>The step</button> : null}
           </div>
           {why ? <button class={`why why-${why.kind}`} onClick={() => pick(why.id)}><span class="why-label">{why.kind === 'think' ? 'Thought just before' : 'Said just before'}</span><span class="why-text">“{oneLine(why.text || why.title, 300)}”</span></button> : null}
           {cmd ? <p class="muted small">Made by: <span class="mono">{oneLine(step!.meta.command || step!.title, 140)}</span></p> : null}
-          {cur.op === 'generate' ? <ImageCard c={c} v={cur} /> : null}
+          {cur.op === 'generate' || cur.op === 'preview' ? <ImageCard c={c} v={cur} /> : null}
         </div>
       ) : null}
       <div class="vstrip" role="group" aria-label="Versions">

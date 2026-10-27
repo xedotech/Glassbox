@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { dataDir, readJson, writeJsonAtomic, IS_WIN, IS_MAC, claudeDir, codexDir, revealPath, openExternal } = require('./util');
 const { Store } = require('./store');
-const { Control, MARK } = require('./control');
+const { Control, MARK, mcpCommand } = require('./control');
 const { Accounts } = require('./accounts');
 const { Agents } = require('./agents');
 const { Demo, DEMO_ID } = require('./demo');
@@ -126,6 +126,7 @@ class App {
   settingsPayload() {
     return {
       liveControl: this.control.isInstalled(), codexControl: !!this.control.codexInstalled(), otel: !!this.control.otelInstalled(), answerPromptsHere: !!this.config.answerPromptsHere,
+      codexTools: !!this.control.codexToolsInstalled(), imageTool: !!this.config.imageTool, openaiKey: !!require('./mcp').openaiKey(),
       platform: process.platform, version: VERSION, port: this.port,
       paths: { claude: path.join(claudeDir(), 'projects'), codex: path.join(codexDir(), 'sessions'), data: DATA, settings: this.control.settingsPath },
       recentCwds: this.config.recentCwds || [],
@@ -309,9 +310,16 @@ class App {
         this.config.otel = !!body.on; this.saveConfig();
         this.broadcast('settings', this.settingsPayload());
         return this.settingsPayload();
+      case '/api/codextools':
+        // Glassbox's MCP server and skill for Codex (config.toml block + skills/glassbox).
+        if (body.on) this.control.installCodexTools(); else this.control.uninstallCodexTools();
+        this.config.codexTools = !!body.on; this.saveConfig();
+        this.broadcast('settings', this.settingsPayload());
+        return this.settingsPayload();
       case '/api/explain-step': return this.agents.explainStep(String(body.id || ''), String(body.step || ''), body.question ? String(body.question) : null);
       case '/api/settings':
         if ('answerPromptsHere' in body) this.config.answerPromptsHere = !!body.answerPromptsHere;
+        if ('imageTool' in body) this.config.imageTool = !!body.imageTool;
         if (body.ui && typeof body.ui === 'object') this.config.ui = { ...(this.config.ui || {}), ...cleanUi(body.ui) };
         this.saveConfig();
         this.broadcast('settings', this.settingsPayload());
@@ -440,6 +448,10 @@ class App {
     }
     if (this.config.codexControl) {
       try { if (this.control.codexInstalled()) this.control.refreshInstall(); else this.control.installCodex(); } catch (e) { log('codex control', e); }
+    }
+    if (this.config.codexTools) {
+      // Reinstall if Glassbox moved since (the block names the exe it was added from).
+      try { const blk = this.control.codexToolsInstalled(); if (!blk || !blk.includes(mcpCommand().command)) this.control.installCodexTools(); } catch (e) { log('codex tools', e); }
     }
     this.accounts.status(true).catch((e) => log('accounts', e));
     log(`Glassbox ${VERSION} listening on http://127.0.0.1:${this.port}`);

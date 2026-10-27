@@ -44,6 +44,14 @@ function LiveControl() {
         <span>Model-call timing for Claude Code <span class="muted small">(how long each call took, its cost, what it was sent; new sessions)</span></span>
       </label>
       <label class="switch-row">
+        <input type="checkbox" role="switch" checked={!!(s && (s as any).codexTools)} disabled={busy === 'tools'} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; setBusy('tools'); try { settings.value = { ...(await post<any>('/api/codextools', { on: v })), previewKey: s?.previewKey } as any; } catch (er) { setErr((er as Error).message); } finally { setBusy(null); } }} />
+        <span>Glassbox tools for Codex <span class="muted small">(lets Codex post a short “why” to the run; adds one block to config.toml and a skill, backed up first)</span></span>
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" role="switch" checked={!!(s && (s as any).imageTool)} disabled={!(s && (s as any).openaiKey)} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; settings.value = { ...(await post<any>('/api/settings', { imageTool: v })), previewKey: s?.previewKey } as any; }} />
+        <span>Image tool with previews <span class="muted small">{s && (s as any).openaiKey ? '(agents can make pictures with your OpenAI key, which costs you a little; Glassbox keeps up to 3 previews from while each one is drawn)' : '(needs an OpenAI key: set OPENAI_API_KEY, or sign Codex in with a key)'}</span></span>
+      </label>
+      <label class="switch-row">
         <input type="checkbox" role="switch" checked={!!(s && s.answerPromptsHere)} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; settings.value = { ...(await post<any>('/api/settings', { answerPromptsHere: v })), previewKey: s?.previewKey } as any; }} />
         <span>Answer Claude Code's permission prompts here</span>
       </label>

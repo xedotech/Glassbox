@@ -24,6 +24,16 @@ function hookCommand() {
   return isSea ? `${q(process.execPath)} ${ARG}` : `${q(process.execPath)} ${q(path.join(__dirname, 'entry.js'))} ${ARG}`;
 }
 
+// The MCP server: the installed exe with --mcp, or node + entry.js from source.
+function mcpCommand() {
+  let isSea = false;
+  try { isSea = require('node:sea').isSea(); } catch { /* not packaged */ }
+  return isSea ? { command: process.execPath, args: ['--mcp'] } : { command: process.execPath, args: [path.join(__dirname, 'entry.js'), '--mcp'] };
+}
+const TOML_START = '# >>> glassbox: added by Glassbox ("Glassbox tools for Codex"); it removes only this block';
+const TOML_END = '# <<< glassbox';
+const TOML_BLOCK = /\n*# >>> glassbox[^\n]*\n[\s\S]*?# <<< glassbox[^\n]*\n?/;
+
 const ours = (h) => !!h && ((typeof h.url === 'string' && h.url.includes(MARK)) || (typeof h.command === 'string' && h.command.includes(ARG)));
 
 class Control extends EventEmitter {
@@ -176,6 +186,40 @@ class Control extends EventEmitter {
     const next = { ...data };
     if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
     writeJsonAtomic(this.codexHooksPath, next);
+  }
+
+  // ---------- Codex: Glassbox's MCP server in config.toml, plus a skill ----------
+  // config.toml is edited as text so the person's formatting and comments stay exactly as they
+  // were: Glassbox appends one marked block and removes only that block.
+  get codexConfigPath() { return path.join(codexDir(), 'config.toml'); }
+  get codexSkillDir() { return path.join(codexDir(), 'skills', 'glassbox'); }
+  codexToolsInstalled() {
+    try { const m = TOML_BLOCK.exec(fs.readFileSync(this.codexConfigPath, 'utf8')); return m ? m[0] : null; } catch { return null; }
+  }
+  installCodexTools() {
+    const f = this.codexConfigPath;
+    const raw = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
+    if (/^\s*\[mcp_servers\.glassbox\]/m.test(raw.replace(TOML_BLOCK, ''))) {
+      const e = new Error('Your Codex config.toml already has a "glassbox" MCP server that Glassbox didn\'t add, so it left the file untouched.'); e.userFacing = true; throw e;
+    }
+    const backup = f + '.before-glassbox';
+    if (raw && !fs.existsSync(backup)) fs.writeFileSync(backup, raw);
+    const { command, args } = mcpCommand();
+    const lit = (s) => (s.includes("'") ? JSON.stringify(s) : `'${s}'`);
+    const block = `${TOML_START}\n[mcp_servers.glassbox]\ncommand = ${lit(command)}\nargs = [${args.map(lit).join(', ')}]\nstartup_timeout_sec = 20\n${TOML_END}\n`;
+    const rest = raw.replace(TOML_BLOCK, '').replace(/\s*$/, '');
+    fs.writeFileSync(f, (rest ? rest + '\n\n' : '') + block);
+    fs.mkdirSync(this.codexSkillDir, { recursive: true });
+    fs.writeFileSync(path.join(this.codexSkillDir, 'SKILL.md'), require('./codex-skill'));
+    fs.writeFileSync(path.join(this.codexSkillDir, '.added-by-glassbox'), 'Glassbox removes this folder when you turn off "Glassbox tools for Codex".\n');
+  }
+  uninstallCodexTools() {
+    const f = this.codexConfigPath;
+    if (fs.existsSync(f)) {
+      const raw = fs.readFileSync(f, 'utf8');
+      if (TOML_BLOCK.test(raw)) fs.writeFileSync(f, raw.replace(TOML_BLOCK, '').replace(/\s*$/, '\n'));
+    }
+    if (fs.existsSync(path.join(this.codexSkillDir, '.added-by-glassbox'))) fs.rmSync(this.codexSkillDir, { recursive: true, force: true });
   }
 
   // Settings file passed to sessions Glassbox starts itself, so they are controllable even
@@ -397,4 +441,4 @@ function deny(reason) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
 }
 
-module.exports = { Control, MARK, ARG, hookCommand };
+module.exports = { Control, MARK, ARG, hookCommand, mcpCommand };

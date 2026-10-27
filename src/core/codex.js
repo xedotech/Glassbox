@@ -7,6 +7,7 @@ const { userTextKind, blocksText, codexOutput, tryJson } = require('../parsers')
 const { parseApplyPatch } = require('../tools');
 const { oneLine, clip, base } = require('../util');
 const { describe, modelLabel } = require('./describe');
+const { gbKind, noteFields, imageResult, addImageVersions } = require('./gbtools');
 
 const MAIN = 'main';
 
@@ -152,6 +153,16 @@ class CodexReader {
         const content = it.result && Array.isArray(it.result.content) ? it.result.content : [];
         const images = content.filter((c) => c && c.type === 'image').length;
         const failed = it.status === 'failed' || (it.result && it.result.isError) || !!it.error;
+        const gb = gbKind(name);
+        if (gb === 'note') { b.step({ ...base0, ...noteFields(it.arguments), tool: name, input: it.arguments || null, status: failed ? 'failed' : 'done' }); return; }
+        if (gb === 'image') {
+          const res = !failed ? imageResult(blocksText(content)) : null;
+          const s = b.step({ ...base0, kind: 'tool', sub: 'image-gen', title: 'Make an image (Glassbox image tool)', tool: name, input: it.arguments || null, files: res ? [res.final] : [],
+            output: it.error ? (it.error.message || JSON.stringify(it.error)) : blocksText(content), status: failed ? 'failed' : status(it.status),
+            meta: { prompt: (it.arguments && it.arguments.prompt) || null, revisedPrompt: res ? res.revisedPrompt : null, savedPath: res ? res.final : null, previews: res ? res.previews.length : undefined } });
+          if (res) addImageVersions(b, s, res, { t: base0.end || base0.t, agent: base0.agent });
+          return;
+        }
         b.step({ ...base0, kind: 'tool', sub: d.sub, title: d.title, tool: name, input: it.arguments || null,
           output: it.error ? (it.error.message || JSON.stringify(it.error)) : blocksText(content), status: failed ? 'failed' : status(it.status),
           meta: { durationMs: it.durationMs != null ? it.durationMs : null, server: it.server, images: images || undefined } });

@@ -6,6 +6,7 @@
 const path = require('path');
 const { userTextKind, blocksText } = require('../parsers');
 const { oneLine, clip } = require('../util');
+const { gbKind, noteFields, imageResult, addImageVersions } = require('./gbtools');
 const { describe, modelLabel } = require('./describe');
 
 const MAIN = 'main';
@@ -205,6 +206,10 @@ class ClaudeReader {
         meta.helper = { agent: key, durationMs: r.totalDurationMs || null, tokens: r.totalTokens || null, toolUses: r.totalToolUseCount || null };
       }
     }
+    if (gbKind(s.tool) === 'image' && status === 'done') {
+      const res = imageResult(text);
+      if (res) { meta.revisedPrompt = res.revisedPrompt; meta.savedPath = res.final; meta.previews = res.previews.length; patch.files = [res.final]; addImageVersions(b, s, res, { t, agent }); }
+    }
     patch.meta = meta;
     b.update(s, patch);
     // The thing being made: mark its version as done (or not) now that the edit's outcome is known.
@@ -327,6 +332,9 @@ class ClaudeReader {
       Object.assign(d, { kind: 'tool', sub: 'plan', title: name === 'TaskCreate' ? 'Add to its plan' : 'Update its plan', detail: cur ? `Now: ${oneLine(cur.text, 80)}` : d.detail });
     }
     if (name === 'WebSearch') meta.research = { query: input.query || null, pages: [] };
+    const gb = gbKind(name);
+    if (gb === 'note') Object.assign(d, noteFields(input));
+    if (gb === 'image') { Object.assign(d, { kind: 'tool', sub: 'image-gen', title: 'Make an image (Glassbox image tool)' }); meta.prompt = input.prompt || null; }
     if (d.d.command) meta.command = d.d.command;
     const s = b.step({
       key: `tool:${c.id}`, kind: d.kind, sub: d.sub, agent, t, status: d.kind === 'ask-you' ? 'waiting' : 'working',

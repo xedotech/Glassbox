@@ -1,0 +1,11 @@
+node_modules/
+dist/
+release/
+.cache/
+src/assets.generated.js
+# The person's own session data: never commit. Only the research scripts are tracked.
+research/**
+!research/
+!research/survey.js
+!research/live/
+!research/live/*.js

@@ -1,0 +1,283 @@
+'use strict';
+// Starts agents from inside Glassbox (with the person's own Claude Code / Codex login),
+// and asks the person's own Claude or Codex to explain and fact-check a moment of a session.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnTool, runTool, killTree, clip, oneLine, IS_WIN } = require('./util');
+
+const SCENE_SHAPE = `{
+  "kind": "experiment | investigation | edit | debugging | planning | research | setup | other",
+  "headline": "at most 10 words",
+  "plain": "2-3 sentences in plain words a smart non-expert can follow",
+  "goal": "what it is trying to find out or achieve",
+  "parts": [{ "name": "...", "role": "e.g. arm A, baseline, hypothesis, file, dataset", "detail": "one line" }],
+  "held_constant": ["things kept the same across the comparison"],
+  "measuring": ["what it measures or checks"],
+  "status": "planned | running | finished | failed",
+  "result": "what happened so far, in one or two sentences, or empty",
+  "claims": [{ "claim": "a specific thing the agent said it is doing", "verdict": "supported | contradicted | unverified", "evidence": "the command, code line or output that shows it" }],
+  "watch_for": "one thing the person should keep an eye on next"
+}`;
+
+function extractJson(text) {
+  if (!text) return null;
+  const s = String(text);
+  const start = s.indexOf('{');
+  const end = s.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(s.slice(start, end + 1)); } catch { return null; }
+}
+
+class Agents {
+  constructor(app) {
+    this.app = app;
+    this.launched = new Map();
+    this.cache = new Map();
+  }
+
+  publicLaunch(sid) {
+    const l = this.launched.get(sid);
+    if (!l) return null;
+    return { sessionId: sid, agent: l.agent, state: l.state, mode: l.mode, cwd: l.cwd, startedAt: l.startedAt, error: l.error || null, lastResult: l.lastResult || null, canFollowUp: l.agent === 'claude' };
+  }
+  setState(sid, patch) {
+    const l = this.launched.get(sid);
+    if (!l) return;
+    Object.assign(l, patch);
+    this.app.broadcast('launch', this.publicLaunch(sid));
+  }
+
+  // ---------- starting agents ----------
+  async launch({ agent, cwd, prompt, mode }) {
+    if (!prompt || !String(prompt).trim()) throw Object.assign(new Error('Write what you want the agent to do.'), { userFacing: true });
+    cwd = String(cwd || '').trim().replace(/^"(.*)"$/, '$1');
+    let st = null;
+    try { st = fs.statSync(cwd); } catch { /* checked below */ }
+    if (!st || !st.isDirectory()) throw Object.assign(new Error(`That folder doesn't exist: ${cwd || '(empty)'}`), { userFacing: true });
+    const exe = this.app.accounts.exe(agent);
+    if (!exe) throw Object.assign(new Error(`${agent === 'codex' ? 'Codex' : 'Claude Code'} isn't installed. Open Accounts to install it.`), { userFacing: true });
+    return agent === 'codex' ? this.launchCodex(exe, cwd, prompt, mode) : this.launchClaude(exe, cwd, prompt, mode);
+  }
+
+  claudeArgs(mode, extra) {
+    const args = ['-p', '--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose', ...extra];
+    args.push('--permission-mode', mode === 'full' ? 'bypassPermissions' : mode === 'edits' ? 'acceptEdits' : 'default');
+    if (!this.app.control.isInstalled()) args.push('--settings', this.app.control.launchSettingsFile());
+    return args;
+  }
+
+  startClaudeProcess(sid, exe, cwd, args, l) {
+    const child = spawnTool(exe, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: !IS_WIN });
+    child.__group = !IS_WIN;
+    l.proc = child; l.error = null;
+    let buf = '';
+    let errTail = '';
+    child.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.trim()) continue;
+        let o; try { o = JSON.parse(line); } catch { continue; }
+        if (o.type === 'system' && o.subtype === 'init') { this.setState(sid, { state: 'working' }); this.app.store.scanSoon(); }
+        else if (o.type === 'assistant') { if (l.state !== 'working') this.setState(sid, { state: 'working' }); }
+        else if (o.type === 'result') {
+          this.setState(sid, { state: 'idle', lastResult: { ok: !o.is_error, text: clip(o.result || '', 2000), costUsd: o.total_cost_usd || null, turns: o.num_turns || null } });
+          this.app.control.setLive(sid, { state: 'idle', tool: null, note: o.is_error ? 'Finished with an error' : 'Finished — send a follow-up any time' });
+        }
+      }
+    });
+    child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-4000); });
+    child.stdin.on('error', () => {});
+    child.on('error', (e) => this.setState(sid, { state: 'exited', error: e.message }));
+    child.on('close', (code) => {
+      if (l.proc !== child) return;
+      l.proc = null;
+      const error = code && code !== 0 && code !== 143 ? (errTail.trim().split('\n').slice(-4).join('\n') || `Exited with code ${code}`) : null;
+      this.setState(sid, { state: 'exited', error });
+      this.app.control.setLive(sid, { state: 'ended', tool: null, note: error ? 'Stopped with an error' : 'Session ended' });
+    });
+    return child;
+  }
+
+  sendUserMessage(l, sid, text) {
+    const msg = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: String(text) }] }, parent_tool_use_id: null, session_id: sid };
+    l.proc.stdin.write(JSON.stringify(msg) + '\n');
+  }
+
+  async launchClaude(exe, cwd, prompt, mode) {
+    const sid = crypto.randomUUID();
+    const l = { agent: 'claude', exe, cwd, mode: mode || 'ask', state: 'starting', startedAt: Date.now(), prompt };
+    this.launched.set(sid, l);
+    const ctl = this.app.control.ctl(sid);
+    ctl.approveHere = mode !== 'full';
+    this.app.registerLaunched(sid, 'claude', cwd, prompt);
+    this.startClaudeProcess(sid, exe, cwd, this.claudeArgs(mode, ['--session-id', sid]), l);
+    this.sendUserMessage(l, sid, prompt);
+    this.app.control.setLive(sid, { state: 'thinking', note: 'Starting…', tool: null });
+    this.setState(sid, { state: 'starting' });
+    return { sessionId: sid };
+  }
+
+  launchCodex(exe, cwd, prompt, mode) {
+    const sandbox = mode === 'full' ? 'danger-full-access' : mode === 'edits' ? 'workspace-write' : 'read-only';
+    const tmp = `pending-${crypto.randomUUID()}`;
+    const l = { agent: 'codex', exe, cwd, mode: mode || 'ask', state: 'starting', startedAt: Date.now(), prompt };
+    const child = spawnTool(exe, ['exec', '--json', '--skip-git-repo-check', '--sandbox', sandbox, '-'], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: !IS_WIN });
+    child.__group = !IS_WIN;
+    l.proc = child;
+    let sid = tmp;
+    this.launched.set(tmp, l);
+    return new Promise((resolve) => {
+      let buf = '', errTail = '', settled = false;
+      const settle = () => { if (!settled) { settled = true; resolve({ sessionId: sid }); } };
+      setTimeout(settle, 12000);
+      child.stdout.on('data', (d) => {
+        buf += d;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i); buf = buf.slice(i + 1);
+          let o; try { o = JSON.parse(line); } catch { continue; }
+          if (o.type === 'thread.started' && o.thread_id) {
+            this.launched.delete(tmp); sid = o.thread_id; this.launched.set(sid, l);
+            this.app.registerLaunched(sid, 'codex', cwd, prompt);
+            this.setState(sid, { state: 'working' });
+            settle();
+          } else if (o.type === 'turn.completed') this.setState(sid, { state: 'idle' });
+          else if (o.type === 'turn.failed' || o.type === 'error') this.setState(sid, { error: oneLine((o.error && o.error.message) || o.message || 'Codex reported an error', 300) });
+        }
+      });
+      child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-4000); });
+      child.stdin.on('error', () => {});
+      child.on('error', (e) => { this.setState(sid, { state: 'exited', error: e.message }); settle(); });
+      child.on('close', (code) => {
+        l.proc = null;
+        this.setState(sid, { state: 'exited', error: code ? (errTail.trim().split('\n').slice(-4).join('\n') || `Exited with code ${code}`) : l.error || null });
+        settle();
+      });
+      child.stdin.end(String(prompt));
+    });
+  }
+
+  followUp(sid, text) {
+    const l = this.launched.get(sid);
+    if (!l || l.agent !== 'claude') return false;
+    if (!l.proc) {
+      // The process ended: pick the same conversation back up.
+      this.startClaudeProcess(sid, l.exe, l.cwd, this.claudeArgs(l.mode, ['--resume', sid]), l);
+    }
+    this.sendUserMessage(l, sid, text);
+    this.setState(sid, { state: 'working' });
+    this.app.control.setLive(sid, { state: 'thinking', note: 'Working on your follow-up', tool: null });
+    return true;
+  }
+
+  stop(sid) {
+    const l = this.launched.get(sid);
+    if (!l || !l.proc) return false;
+    killTree(l.proc);
+    return true;
+  }
+
+  stopAll() { for (const l of this.launched.values()) if (l.proc) killTree(l.proc); }
+
+  // ---------- explain / fact-check / ask ----------
+  contextFor(s, ev) {
+    const list = s.events.filter((e) => e.agent === ev.agent);
+    const i = list.indexOf(ev);
+    let thought = null; let actions = [];
+    if (ev.kind === 'thought' || ev.kind === 'say' || ev.kind === 'user') {
+      thought = ev;
+      for (let j = i + 1; j < list.length && actions.length < 10; j++) {
+        if (list[j].kind === 'thought' || list[j].kind === 'user') break;
+        if (list[j].kind === 'tool') actions.push(list[j]);
+        if (list[j].kind === 'say' && actions.length) break;
+      }
+    } else {
+      for (let j = i - 1; j >= 0 && j >= i - 8; j--) if (list[j].kind === 'thought' || list[j].kind === 'say') { thought = list[j]; break; }
+      actions = list.slice(i, i + 5).filter((e) => e.kind === 'tool');
+    }
+    const prompt = [...s.events].reverse().find((e) => e.kind === 'user' && e.agent === 'main' && (!ev.t || !e.t || e.t <= ev.t));
+    const lines = [];
+    if (prompt) lines.push('--- WHAT THE PERSON ASKED THE AGENT ---', clip(prompt.text, 1500), '');
+    lines.push('--- WHAT THE AGENT SAID IT WAS THINKING ---', thought ? clip(thought.text, 5000) : '(no thought recorded right before this)', '');
+    lines.push('--- WHAT IT DID NEXT (exact actions and results) ---');
+    if (!actions.length) lines.push('(no actions yet)');
+    actions.forEach((a, k) => {
+      lines.push(`[${k + 1}] ${a.name}: ${a.title}`);
+      if (a.command) lines.push('    command: ' + clip(a.command, 1500));
+      else if (a.input) lines.push('    input: ' + clip(typeof a.input === 'string' ? a.input : JSON.stringify(a.input), 2500));
+      lines.push(`    status: ${a.status}`);
+      if (a.output) lines.push('    result: ' + clip(a.output, 2500).split('\n').join('\n    '));
+    });
+    return { text: lines.join('\n'), running: actions.some((a) => a.status === 'running'), thought, actions };
+  }
+
+  async runModel(promptText) {
+    const acc = await this.app.accounts.status(false).catch(() => null);
+    const useClaude = acc && acc.claude && acc.claude.signedIn;
+    const useCodex = acc && acc.codex && acc.codex.signedIn;
+    const scratch = path.join(this.app.dataDir, 'scratch');
+    fs.mkdirSync(scratch, { recursive: true });
+    if (useClaude) {
+      const exe = this.app.accounts.exe('claude');
+      const base = ['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence', '--setting-sources', 'project,local'];
+      let r = await runTool(exe, [...base, '--model', 'haiku'], { input: promptText, timeout: 120000, cwd: scratch });
+      if (r.code !== 0 && !/"result"/.test(r.stdout)) r = await runTool(exe, base, { input: promptText, timeout: 120000, cwd: scratch });
+      const out = extractJson(r.stdout);
+      if (out && typeof out.result === 'string' && !out.is_error) return { text: out.result, via: 'Claude' };
+      throw Object.assign(new Error(oneLine((out && out.result) || r.stderr || 'Claude could not answer right now.', 300)), { userFacing: true });
+    }
+    if (useCodex) {
+      const exe = this.app.accounts.exe('codex');
+      const r = await runTool(exe, ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '-'], { input: promptText, timeout: 180000, cwd: scratch });
+      if (r.code === 0 && r.stdout.trim()) return { text: r.stdout.trim(), via: 'Codex' };
+      throw Object.assign(new Error(oneLine(r.stderr || 'Codex could not answer right now.', 300)), { userFacing: true });
+    }
+    throw Object.assign(new Error('Sign in to Claude or ChatGPT (Codex) in Accounts to get explanations.'), { userFacing: true, needsSignIn: true });
+  }
+
+  async explain(sid, eventId, question) {
+    const s = this.app.store.load(sid);
+    if (!s) throw Object.assign(new Error('Session not found'), { userFacing: true });
+    const ev = s.byId.get(eventId);
+    if (!ev) throw Object.assign(new Error('That step is no longer available'), { userFacing: true });
+    if (s.virtual && this.app.demo) {
+      const baked = this.app.demo.explain(eventId, question);
+      if (baked) return baked;
+    }
+    const ctx = this.contextFor(s, ev);
+    const key = `${sid}|${eventId}|${question || ''}|${ctx.actions.map((a) => a.status + (a.output || '').length).join(',')}`;
+    if (this.cache.has(key)) return this.cache.get(key);
+
+    let prompt;
+    if (question) {
+      prompt = [
+        'A person is watching an AI coding agent work, using a viewer called Glassbox. They have a question about one moment of the session.',
+        'Answer in 2-6 short sentences, plainly and concretely. Base the answer only on the record below; say so if the record does not show it.',
+        '', ctx.text, '', `--- THE PERSON'S QUESTION ---`, String(question).slice(0, 2000),
+      ].join('\n');
+      const r = await this.runModel(prompt);
+      const res = { answer: r.text.trim(), via: r.via };
+      if (!ctx.running) this.cache.set(key, res);
+      return res;
+    }
+    prompt = [
+      'You are the narrator inside Glassbox, an app that lets a person SEE what an AI coding agent is actually doing.',
+      'Below is one moment of a session: what the agent said it was thinking, then the exact actions it took next and what came back.',
+      'Turn it into a structured scene in plain words. Be concrete and use only what is in the record; never invent numbers.',
+      'Then fact-check it: list the specific claims the agent made about what it is doing (for example "same update schedule", "small experiment", "all tests pass").',
+      'For each claim say whether the actions and outputs support it, contradict it, or do not show either way, quoting the evidence briefly.',
+      'Reply with ONLY one JSON object, no other text, in this shape:', SCENE_SHAPE, '', ctx.text,
+    ].join('\n');
+    const r = await this.runModel(prompt);
+    const scene = extractJson(r.text);
+    if (!scene) throw Object.assign(new Error('The explanation came back in an unexpected format. Try again.'), { userFacing: true });
+    const res = { scene, via: r.via };
+    if (!ctx.running) this.cache.set(key, res);
+    return res;
+  }
+}
+
+module.exports = { Agents };

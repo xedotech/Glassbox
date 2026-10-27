@@ -1,0 +1,8 @@
+{
+  "name": "glassbox",
+  "version": "0.1.0",
+  "description": "A live trace beside the chat of every step Claude takes: what it is doing, when, for how long, and why.",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png"
+}

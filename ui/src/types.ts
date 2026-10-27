@@ -42,6 +42,8 @@ export interface StepMeta {
   helperType?: string; handoff?: string; workflowRun?: string; workflowName?: string | null;
   revisedPrompt?: string | null; savedPath?: string | null; resultBytes?: number | null;
   model?: string | null; tokens?: { input: number; output: number; cacheRead: number; cacheWrite?: number; reasoning?: number }; timing?: string;
+  ttftMs?: number | null; costUsd?: number | null; querySource?: string | null; requestId?: string | null;
+  context?: { systemChars: number; tools: number; toolChars: number; messages: number; userChars: number; assistantChars: number; otherChars: number; images: number; unknown: number; effort?: string | null; model?: string | null; querySource?: string | null };
   final?: boolean; answers?: Record<string, string>; receivers?: string[]; server?: string; background?: string; fullOutputFile?: string;
 }
 

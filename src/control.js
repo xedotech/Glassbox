@@ -112,6 +112,37 @@ class Control extends EventEmitter {
     if (c && c !== hookCommand()) { try { this.installCodex(); } catch { /* leave as is */ } }
   }
 
+  // ---------- model-call timing: OpenTelemetry settings in Claude Code's settings.json "env" ----------
+  otelEnv() {
+    return {
+      CLAUDE_CODE_ENABLE_TELEMETRY: '1', OTEL_LOGS_EXPORTER: 'otlp', OTEL_METRICS_EXPORTER: 'none',
+      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: 'http/json', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: `http://127.0.0.1:${this.app.port}/v1/logs`,
+      OTEL_EXPORTER_OTLP_LOGS_HEADERS: `x-glassbox-key=${this.app.config.hookKey}`, OTEL_LOGS_EXPORT_INTERVAL: '2000',
+    };
+  }
+  otelInstalled() {
+    try { const env = this.readSettings().data.env || {}; return /x-glassbox-key=/.test(env.OTEL_EXPORTER_OTLP_LOGS_HEADERS || '') ? env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT || true : null; } catch { return null; }
+  }
+  installOtel() {
+    const { data, raw } = this.readSettings();
+    const backup = this.settingsPath + '.before-glassbox';
+    if (raw != null && !fs.existsSync(backup)) fs.writeFileSync(backup, raw);
+    writeJsonAtomic(this.settingsPath, { ...data, env: { ...(data.env || {}), ...this.otelEnv() } });
+  }
+  // Remove only the values Glassbox set; a value the person changed since stays.
+  uninstallOtel() {
+    if (!fs.existsSync(this.settingsPath)) return;
+    const { data } = this.readSettings();
+    const env = { ...(data.env || {}) };
+    const mine = this.otelEnv();
+    for (const k of Object.keys(mine)) {
+      if (k === 'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT' ? /^http:\/\/127\.0\.0\.1:\d+\/v1\/logs$/.test(env[k] || '') : k === 'OTEL_EXPORTER_OTLP_LOGS_HEADERS' ? /x-glassbox-key=/.test(env[k] || '') : env[k] === mine[k]) delete env[k];
+    }
+    const next = { ...data };
+    if (Object.keys(env).length) next.env = env; else delete next.env;
+    writeJsonAtomic(this.settingsPath, next);
+  }
+
   // ---------- Codex: $CODEX_HOME/hooks.json, same shape as Claude's ----------
   readCodexHooks() {
     const f = this.codexHooksPath;

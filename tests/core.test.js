@@ -190,3 +190,37 @@ test('Codex history database: lead, helper and live updates', () => {
   assert.equal(raw[0].record.result, undefined, 'raw view leaves out the inline image');
   core.stop();
 });
+
+test('OTel timing lands on the matching model call; unmatched calls become their own step', () => {
+  const core = coreFor(tempCopy());
+  core.scan();
+  const first = core.open(CLAUDE_ID).snapshot().steps.find((s) => s.kind === 'model-call' && s.meta.requestId);
+  assert.ok(first, 'the fixture has a model call with a request id');
+  core.close(CLAUDE_ID);
+  const end = first.t;
+  core.otel = { records: () => [
+    { requestId: first.meta.requestId, t: end, durationMs: 4000, ttftMs: 900, costUsd: 0.012, querySource: 'main' },
+    { requestId: 'req_extra', t: end, durationMs: 1500, model: 'claude-haiku', querySource: 'web_search_tool', input: 10, output: 5 },
+  ] };
+  const s = core.open(CLAUDE_ID).snapshot();
+  const call = s.steps.find((x) => x.meta.requestId === first.meta.requestId);
+  assert.equal(call.t, end - 4000, 'the call now starts when it was sent');
+  assert.equal(call.meta.timing, 'measured');
+  assert.equal(call.meta.ttftMs, 900);
+  const extra = s.steps.find((x) => x.meta.requestId === 'req_extra');
+  assert.ok(extra && extra.title.includes('web search tool'));
+  core.stop();
+});
+
+test('plans kept a piece at a time come out as whole lists', () => {
+  const { ClaudeReader } = require('../src/core/claude');
+  const r = Object.create(ClaudeReader.prototype);
+  const up = (input) => r.planStep('mcp__ccd_turn__update_plan', input, 'main');
+  up({ items: [{ content: 'A', status: 'in_progress' }, { content: 'B', status: 'pending' }, { content: 'C', status: 'pending' }] });
+  assert.deepEqual(up({ advance: true }).map((x) => x.status), ['completed', 'in_progress', 'pending']);
+  assert.deepEqual(up({ done: [2], start: 3 }).map((x) => x.status), ['completed', 'completed', 'in_progress']);
+  r.planStep('TaskCreate', { subject: 'Write tests' }, 'h1');
+  r.planStep('TaskCreate', { subject: 'Ship' }, 'h1');
+  assert.deepEqual(r.planStep('TaskUpdate', { taskId: '1', status: 'completed' }, 'h1'), [{ text: 'Write tests', status: 'completed' }, { text: 'Ship', status: 'pending' }]);
+  assert.equal(r.planStep('Read', {}, 'main'), null);
+});

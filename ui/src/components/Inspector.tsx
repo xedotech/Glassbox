@@ -10,6 +10,7 @@ import { Icon, Mark, StateBadge, stepIcon } from '../icons';
 import { SOURCE_LABEL, STATE_LABEL, base, clock, dur, modelLabel, num, oneLine, plural, stepDuration } from '../format';
 import { readable } from './RunView';
 import { Clamp } from './Story';
+import { Explain } from './Explain';
 import type { Step } from '../types';
 
 function Diff({ lines }: { lines: string[] }) {
@@ -158,6 +159,7 @@ function StepView({ c, s }: { c: RunData; s: Step }) {
         {next && next.t && s.t ? <><dt>Next</dt><dd><button class="link-btn" onClick={() => pick(next!.id)}>{oneLine(next.title, 60)}</button><span class="muted">, {dur(next.t - (s.end || s.t))} later</span></dd></> : null}
       </dl>
       <Raw runId={c.run.id} stepId={s.id} />
+      {s.kind !== 'model-call' ? <Explain runId={c.run.id} stepId={s.id} /> : null}
     </div>
   );
 }

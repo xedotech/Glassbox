@@ -156,7 +156,6 @@ export function Story({ c }: { c: RunData }) {
   return (
     <div class="story">
       <div class="story-bar">
-        <span class="eyebrow">Story</span>
         <span class="muted small">{plural(chs.filter((ch) => ch.you).length, 'request')} · {plural(c.steps.filter((s) => s.kind === 'tool').length, 'step')}</span>
         <span class="grow" />
         <label class="find">

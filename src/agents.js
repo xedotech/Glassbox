@@ -69,7 +69,9 @@ class Agents {
   }
 
   startClaudeProcess(sid, exe, cwd, args, l) {
-    const child = spawnTool(exe, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: !IS_WIN });
+    // Agents Glassbox starts always report model-call timing to it.
+    const env = { ...process.env, ...this.app.control.otelEnv() };
+    const child = spawnTool(exe, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: !IS_WIN });
     child.__group = !IS_WIN;
     l.proc = child; l.error = null;
     let buf = '';
@@ -252,6 +254,50 @@ class Agents {
       throw Object.assign(new Error(oneLine(r.stderr || 'Codex could not answer right now.', 300)), { userFacing: true });
     }
     throw Object.assign(new Error('Sign in to Claude or ChatGPT (Codex) in Accounts to get explanations.'), { userFacing: true, needsSignIn: true });
+  }
+
+  // Explain & fact-check / ask about one step of a run, using the person's own Claude or Codex.
+  // The record given to the model: the thought just before, the step, and what that agent did next.
+  async explainStep(runId, stepId, question) {
+    const b = this.app.runs.core.open(runId);
+    const s = b && b.steps.find((x) => x.id === stepId);
+    if (!s) throw Object.assign(new Error('That step is no longer available.'), { userFacing: true });
+    const why = s.meta.why ? b.steps.find((x) => x.id === s.meta.why) : null;
+    const idx = b.steps.indexOf(s);
+    const acts = [s, ...b.steps.slice(idx + 1).filter((x) => x.agent === s.agent && (x.kind === 'tool' || x.kind === 'say')).slice(0, 7)];
+    const a = b.agents.get(s.agent);
+    const lines = [`--- SESSION ---`, `Agent: ${a ? a.name : 'agent'} in ${b.run.cwd || 'an unknown folder'}`, `First request: ${clip(b.run.firstPrompt || '', 800)}`, '',
+      '--- WHAT THE AGENT SAID IT WAS THINKING ---', why ? clip(why.text || why.title, 5000) : '(no thought recorded right before this)', '',
+      '--- WHAT IT DID NEXT (exact actions and results) ---'];
+    acts.forEach((x, k) => {
+      lines.push(`[${k + 1}] ${x.kind === 'say' ? 'said' : x.tool || x.sub}: ${x.title}`);
+      if (x.kind === 'say' && x.text) lines.push('    ' + clip(x.text, 1500));
+      if (x.meta.command) lines.push('    command: ' + clip(x.meta.command, 1500));
+      else if (x.input) lines.push('    input: ' + clip(typeof x.input === 'string' ? x.input : JSON.stringify(x.input), 2500));
+      if (x.kind === 'tool') lines.push(`    status: ${x.status}`);
+      if (x.output) lines.push('    result: ' + clip(x.output, 2500).split('\n').join('\n    '));
+    });
+    const text = lines.join('\n');
+    const running = acts.some((x) => x.status === 'working');
+    const key = `${runId}|${stepId}|${question || ''}|${acts.map((x) => x.status).join(',')}`;
+    if (this.cache.has(key)) return this.cache.get(key);
+    let res;
+    if (question) {
+      const r = await this.runModel(['A person is watching an AI coding agent work, using a viewer called Glassbox. They have a question about one moment of the session.',
+        'Answer in 2-6 short sentences, plainly and concretely. Base the answer only on the record below; say so if the record does not show it.', '', text, '', "--- THE PERSON'S QUESTION ---", question.slice(0, 2000)].join('\n'));
+      res = { answer: r.text.trim(), via: r.via };
+    } else {
+      const r = await this.runModel(['You are the narrator inside Glassbox, an app that lets a person SEE what an AI coding agent is actually doing.',
+        'Below is one moment of a session: what the agent said it was thinking, then the exact actions it took next and what came back.',
+        'Turn it into a structured scene in plain words. Be concrete and use only what is in the record; never invent numbers.',
+        'Then fact-check it: list the specific claims the agent made about what it is doing. For each say whether the actions and outputs support it, contradict it, or do not show either way, quoting the evidence briefly.',
+        'Reply with ONLY one JSON object, no other text, in this shape:', SCENE_SHAPE, '', text].join('\n'));
+      const scene = extractJson(r.text);
+      if (!scene) throw Object.assign(new Error('The explanation came back in an unexpected format. Try again.'), { userFacing: true });
+      res = { scene, via: r.via };
+    }
+    if (!running) this.cache.set(key, res);
+    return res;
   }
 
   async explain(sid, eventId, question) {

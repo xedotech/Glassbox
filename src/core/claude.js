@@ -29,6 +29,14 @@ function taskName(text) {
   return s.length > 44 ? s.slice(0, 43).replace(/\s+\S*$/, '').replace(/[,;:\s]+$/, '') + '…' : s;
 }
 
+function msgSize(m) {
+  if (!m || typeof m !== 'object') return { role: '?', chars: 0 };
+  const c = m.content;
+  let images = 0;
+  if (Array.isArray(c)) for (const x of c) if (x && (x.type === 'image' || (x.type === 'tool_result' && Array.isArray(x.content) && x.content.some((y) => y && y.type === 'image')))) images++;
+  return { role: m.role || '?', chars: JSON.stringify(c == null ? '' : c).length, images };
+}
+
 function ts(o) { const t = o && o.timestamp ? Date.parse(o.timestamp) : NaN; return Number.isNaN(t) ? null : t; }
 
 // Pull {title, url} pairs out of a WebSearch result, whatever nesting this version used.
@@ -54,6 +62,7 @@ class ClaudeReader {
     this.spawnByPrompt = new Map(); // helper prompt text -> spawn step
     this.helperSeen = new Set();
     this.youTexts = new Set();
+    this.ctxShapes = new Map(); this.ctxBlobs = new Map(); this.ctxReqs = new Map(); this.pendingCtx = new Map();
     b.agent(MAIN, { kind: 'lead', name: 'Claude' });
   }
 
@@ -88,9 +97,9 @@ class ClaudeReader {
       case 'pr-link': b.set('pr', { number: o.prNumber, url: o.prUrl, repo: o.prRepository }); return;
       case 'file-history-snapshot': return this.snapshot(o, src);
       case 'file-history-delta': return this.delta(o, src);
-      case 'api-request': case 'api-request-blob': case 'api-request-shape':
-        // What each model call was sent (2.1.308+). Kept for the calls & context view (phase 5).
-        b.run.contextRecords = (b.run.contextRecords || 0) + 1; return;
+      case 'api-request-shape': this.ctxShapes.set(o.shapeHash, { system: JSON.stringify((o.shape || {}).system || '').length, tools: ((o.shape || {}).tools || []).length, toolChars: JSON.stringify((o.shape || {}).tools || []).length }); return;
+      case 'api-request-blob': this.ctxBlobs.set(o.hash, msgSize(o.message)); return;
+      case 'api-request': return this.apiRequest(o, agent, t);
       case 'queue-operation': case 'last-prompt': case 'mode': case 'relocated': case 'bridge-session': case 'atis-latch':
       case 'frame-link': case 'artifact-autoreact-ledger': case 'artifact-comment-monitor': case 'started': case 'result':
         return; // harness bookkeeping, nothing a person needs to see as a step
@@ -230,6 +239,27 @@ class ClaudeReader {
     });
   }
 
+  // What a model call was sent (Claude Code 2.1.308+): each request names an earlier one as
+  // its base, keeps that one's first `keep` messages and adds `tail` (stored messages by hash,
+  // or inline). Sizes are characters; the view shows them as approximate tokens.
+  apiRequest(o, agent, t) {
+    const base = o.base && this.ctxReqs.get(o.base);
+    const msgs = (base ? base.msgs.slice(0, o.keep || 0) : []).concat((o.tail || []).map((h) => (typeof h === 'string' ? this.ctxBlobs.get(h) || { role: '?', chars: 0, missing: true } : msgSize(h))));
+    this.ctxReqs.set(o.id, { msgs });
+    if (this.ctxReqs.size > 400) this.ctxReqs.delete(this.ctxReqs.keys().next().value);
+    const shape = this.ctxShapes.get(o.shapeHash) || null;
+    const by = { user: 0, assistant: 0, other: 0 };
+    let images = 0;
+    for (const m of msgs) { by[m.role === 'user' || m.role === 'assistant' ? m.role : 'other'] += m.chars; images += m.images || 0; }
+    const p = o.params || {};
+    this.pendingCtx.set(agent, {
+      t, querySource: o.querySource || null, model: p.model || null, effort: p.output_config && p.output_config.effort || null, thinking: p.thinking && p.thinking.type || null,
+      systemChars: shape ? shape.system : null, tools: shape ? shape.tools : null, toolChars: shape ? shape.toolChars : null,
+      messages: msgs.length, userChars: by.user, assistantChars: by.assistant, otherChars: by.other, images, unknown: msgs.filter((m) => m.missing).length,
+    });
+    this.b.run.contextRecords = (this.b.run.contextRecords || 0) + 1;
+  }
+
   modelCall(o, msg, src, agent, t) {
     const b = this.b;
     const key = `call:${agent}:${msg.id}`;
@@ -240,8 +270,38 @@ class ClaudeReader {
     this.calls.set(key, usage);
     if (b.get(key)) { b.update(key, { end: t, meta: { tokens: usage, stop: msg.stop_reason || null } }); return; }
     // Transcripts record when a reply was complete, not when the call began: duration needs OTel.
+    const ctx = this.pendingCtx.get(agent);
+    if (ctx) this.pendingCtx.delete(agent);
     b.step({ key, kind: 'model-call', agent, t, end: t, title: modelLabel(msg.model) || 'Model call', src,
-      meta: { model: msg.model || null, requestId: o.requestId || null, tokens: usage, stop: msg.stop_reason || null, timing: 'reply-recorded' } });
+      meta: { model: msg.model || null, requestId: o.requestId || null, tokens: usage, stop: msg.stop_reason || null, timing: 'reply-recorded', context: ctx || undefined } });
+  }
+
+  // Plans kept a piece at a time: the desktop app's update_plan (whole list, or advance/done/start)
+  // and Claude Code's TaskCreate/TaskUpdate. Each call gets the whole list as it stands after it.
+  planStep(name, input, agent) {
+    if (!this.plans) this.plans = new Map();
+    let list = this.plans.get(agent) || [];
+    if (/(^|__)update_plan$/.test(name)) {
+      if (Array.isArray(input.items)) list = input.items.map((x) => ({ text: String(x.content || ''), status: x.status || 'pending' }));
+      else {
+        list = list.map((x) => ({ ...x }));
+        const start = (i) => { if (list[i]) list[i].status = 'in_progress'; };
+        if (input.advance) {
+          const cur = list.findIndex((x) => x.status === 'in_progress');
+          if (cur >= 0) list[cur].status = 'completed';
+          const next = list.findIndex((x, i) => i > cur && x.status === 'pending');
+          if (next >= 0) start(next);
+        }
+        for (const n of input.done || []) if (list[n - 1]) list[n - 1].status = 'completed';
+        if (input.start) { for (const x of list) if (x.status === 'in_progress') x.status = 'pending'; start(input.start - 1); }
+      }
+    } else if (name === 'TaskCreate' && input.subject) {
+      list = [...list, { text: String(input.subject), status: 'pending', id: String(list.length + 1) }];
+    } else if (name === 'TaskUpdate' && input.taskId) {
+      list = list.map((x) => x.id === String(input.taskId) ? { ...x, status: input.status === 'deleted' ? 'dropped' : (input.status || x.status), text: input.subject || x.text } : x).filter((x) => x.status !== 'dropped');
+    } else return null;
+    this.plans.set(agent, list);
+    return list.map(({ text, status }) => ({ text, status }));
   }
 
   toolUse(c, src, agent, t) {
@@ -260,6 +320,12 @@ class ClaudeReader {
     }
     if (name === 'TodoWrite' && Array.isArray(input.todos)) meta.plan = input.todos.map((x) => ({ text: x.content || x.activeForm || '', status: x.status || 'pending' }));
     if (name === 'ExitPlanMode' && input.plan) meta.plan = String(input.plan);
+    const plan = this.planStep(name, input, agent);
+    if (plan) {
+      meta.plan = plan;
+      const cur = plan.find((x) => x.status === 'in_progress');
+      Object.assign(d, { kind: 'tool', sub: 'plan', title: name === 'TaskCreate' ? 'Add to its plan' : 'Update its plan', detail: cur ? `Now: ${oneLine(cur.text, 80)}` : d.detail });
+    }
     if (name === 'WebSearch') meta.research = { query: input.query || null, pages: [] };
     if (d.d.command) meta.command = d.d.command;
     const s = b.step({

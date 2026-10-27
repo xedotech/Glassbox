@@ -96,6 +96,21 @@ class Core extends EventEmitter {
 
   stop() { clearInterval(this.scanTimer); clearInterval(this.tailTimer); this.db.close(); if (this.watcher) this.watcher.close(); if (this.cache) try { this.cache.close(); } catch { /* ignore */ } }
 
+  // A model call measured by telemetry (src/otel.js): fill its timing into the run's step.
+  addOtel(id, rec) { const o = this.open_.get(id); if (o) this.applyOtel(o.b, rec); }
+
+  applyOtel(b, rec) {
+    const start = rec.durationMs != null ? rec.t - rec.durationMs : rec.t;
+    const meta = { durationMs: rec.durationMs, ttftMs: rec.ttftMs, costUsd: rec.costUsd, querySource: rec.querySource, timing: 'measured' };
+    const s = rec.requestId ? b.steps.find((x) => x.kind === 'model-call' && x.meta.requestId === rec.requestId) : null;
+    if (s) { b.update(s, { t: start, end: rec.t, meta }); return; }
+    // Calls the transcript doesn't show as a reply (the web-search helper model, for example).
+    const helper = rec.agent ? [...b.agents.values()].find((a) => a.role === rec.agent || a.name === rec.agent) : null;
+    b.step({ key: `otel:${rec.requestId || rec.t}`, kind: 'model-call', agent: helper ? helper.id : (b.agentOrder[0] || 'main'), t: start, end: rec.t,
+      title: `${rec.model || 'Model call'}${rec.querySource && rec.querySource !== 'sdk' && rec.querySource !== 'main' ? ` (${rec.querySource.replace(/_/g, ' ')})` : ''}`,
+      meta: { ...meta, model: rec.model, requestId: rec.requestId, tokens: { input: rec.input || 0, output: rec.output || 0, cacheRead: rec.cacheRead || 0, cacheWrite: rec.cacheWrite || 0 } } });
+  }
+
   // A change Glassbox's own watcher saw (a file, or a page snapshot): add it to the open run.
   addWatched(id, rec) {
     const o = this.open_.get(id);
@@ -384,6 +399,7 @@ class Core extends EventEmitter {
     if (r.source === 'codex') this.loadCodex(o); else this.loadClaude(o);
     if (r.app && r.app.title && !b.run.title) b.set('title', r.app.title);
     if (this.watcher) for (const rec of this.watcher.records(id)) this.applyWatched(b, rec);
+    if (this.otel) for (const rec of this.otel.records(id)) this.applyOtel(b, rec);
     b.set('live', this.isLive(r));
     o.reader.finish({ live: b.run.live });
     b.settle(b.run.live);

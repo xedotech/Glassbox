@@ -40,6 +40,10 @@ function LiveControl() {
       {row('codex', 'Codex', !!(s && (s as any).codexControl))}
       {s && (s as any).codexControl ? <p class="honest small">Codex asks you to trust new hooks once: run <span class="mono">codex</span>, type <span class="mono">/hooks</span>, and trust the Glassbox entries. Until then Codex skips them.</p> : null}
       <label class="switch-row">
+        <input type="checkbox" role="switch" checked={!!(s && (s as any).otel)} disabled={busy === 'otel'} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; setBusy('otel'); try { settings.value = { ...(await post<any>('/api/otel', { on: v })), previewKey: s?.previewKey } as any; } catch (er) { setErr((er as Error).message); } finally { setBusy(null); } }} />
+        <span>Model-call timing for Claude Code <span class="muted small">(how long each call took, its cost, what it was sent; new sessions)</span></span>
+      </label>
+      <label class="switch-row">
         <input type="checkbox" role="switch" checked={!!(s && s.answerPromptsHere)} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; settings.value = { ...(await post<any>('/api/settings', { answerPromptsHere: v })), previewKey: s?.previewKey } as any; }} />
         <span>Answer Claude Code's permission prompts here</span>
       </label>

@@ -13,6 +13,7 @@ import { Monitor } from './Monitor';
 import { Inspector } from './Inspector';
 import { Timeline } from './Timeline';
 import { Steer } from './Steer';
+import { ViewTabs, view, Research, Calls, Direction } from './Views';
 import { newAgentOpen } from './NewAgent';
 import type { Step } from '../types';
 
@@ -127,7 +128,9 @@ export function RunView() {
       <TopBar c={c} />
       {L.binShown ? <aside class={`bin ${L.binFloats ? 'floating' : ''}`} style={L.binFloats ? { width: `${L.binW}px` } : undefined} aria-label="Things being made"><Bin c={c} /></aside> : null}
       <section class="middle" aria-label={artifactOpen.value ? 'Monitor' : 'Story'}>
-        <div class="middle-main">{artifactOpen.value && c.artifacts.get(artifactOpen.value) ? <Monitor c={c} a={c.artifacts.get(artifactOpen.value)!} /> : <Story c={c} />}</div>
+        <div class="middle-main">{artifactOpen.value && c.artifacts.get(artifactOpen.value) ? <Monitor c={c} a={c.artifacts.get(artifactOpen.value)!} /> : (
+          <div class="view-wrap"><ViewTabs c={c} />{view.value === 'research' ? <Research c={c} /> : view.value === 'calls' ? <Calls c={c} /> : view.value === 'direction' ? <Direction c={c} /> : <Story c={c} />}</div>
+        )}</div>
         <Steer c={c} />
       </section>
       {L.inspShown ? <aside class={`inspector ${L.inspFloats ? 'floating' : ''}`} style={L.inspFloats ? { width: `${L.inspW}px` } : undefined} aria-label="Details"><Inspector c={c} /></aside> : null}

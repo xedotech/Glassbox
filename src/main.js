@@ -14,6 +14,7 @@ const { Agents } = require('./agents');
 const { Demo, DEMO_ID } = require('./demo');
 const { openWindow } = require('./window');
 const { RunsApi } = require('./runs-api');
+const { Otel } = require('./otel');
 
 const VERSION = '0.1.0';
 const BASE_PORT = Number(process.env.GLASSBOX_PORT) || 4377;
@@ -76,6 +77,8 @@ class App {
     this.token = (!IS_SEA && /^[a-f0-9]{32,}$/.test(process.env.GLASSBOX_DEV_TOKEN || '')) ? process.env.GLASSBOX_DEV_TOKEN : crypto.randomBytes(24).toString('hex');
     this.clients = new Set();
     this.runs = new RunsApi(this);
+    this.otel = new Otel(this, path.join(DATA, 'cache'));
+    this.runs.core.otel = this.otel;
     this.hookSessions = new Map();
     this.store = new Store();
     this.control = new Control(this);
@@ -122,7 +125,7 @@ class App {
 
   settingsPayload() {
     return {
-      liveControl: this.control.isInstalled(), codexControl: !!this.control.codexInstalled(), answerPromptsHere: !!this.config.answerPromptsHere,
+      liveControl: this.control.isInstalled(), codexControl: !!this.control.codexInstalled(), otel: !!this.control.otelInstalled(), answerPromptsHere: !!this.config.answerPromptsHere,
       platform: process.platform, version: VERSION, port: this.port,
       paths: { claude: path.join(claudeDir(), 'projects'), codex: path.join(codexDir(), 'sessions'), data: DATA, settings: this.control.settingsPath },
       recentCwds: this.config.recentCwds || [],
@@ -185,6 +188,14 @@ class App {
     }
 
     if (p === '/api/ping') return this.send(res, 200, { app: 'glassbox', version: VERSION });
+
+    // OpenTelemetry from Claude Code (model-call timing), checked by the same key as the hooks.
+    if (req.method === 'POST' && /^\/v1\/(logs|metrics|traces)$/.test(p)) {
+      if (req.headers['x-glassbox-key'] !== this.config.hookKey) return this.send(res, 403, { error: 'bad key' });
+      let body; try { body = await this.readBody(req, 32 * 1024 * 1024); } catch { return this.send(res, 400, {}); }
+      if (p === '/v1/logs') { try { this.otel.logs(body); } catch (e) { log('otel', e); } }
+      return this.send(res, 200, {});
+    }
 
     // Version previews: opened by sandboxed frames and headless Edge (no cookie); the
     // random preview key in the address is the check.
@@ -293,6 +304,12 @@ class App {
         this.saveConfig();
         this.broadcast('settings', this.settingsPayload());
         return this.settingsPayload();
+      case '/api/otel':
+        if (body.on) this.control.installOtel(); else this.control.uninstallOtel();
+        this.config.otel = !!body.on; this.saveConfig();
+        this.broadcast('settings', this.settingsPayload());
+        return this.settingsPayload();
+      case '/api/explain-step': return this.agents.explainStep(String(body.id || ''), String(body.step || ''), body.question ? String(body.question) : null);
       case '/api/settings':
         if ('answerPromptsHere' in body) this.config.answerPromptsHere = !!body.answerPromptsHere;
         if (body.ui && typeof body.ui === 'object') this.config.ui = { ...(this.config.ui || {}), ...cleanUi(body.ui) };
@@ -417,6 +434,9 @@ class App {
     this.runs.start();
     if (this.config.liveControl) {
       try { if (this.control.isInstalled()) this.control.refreshInstall(); else this.control.install(); } catch (e) { log('live control', e); }
+    }
+    if (this.config.otel) {
+      try { const e = this.control.otelInstalled(); if (e !== this.control.otelEnv().OTEL_EXPORTER_OTLP_LOGS_ENDPOINT) this.control.installOtel(); } catch (e) { log('otel install', e); }
     }
     if (this.config.codexControl) {
       try { if (this.control.codexInstalled()) this.control.refreshInstall(); else this.control.installCodex(); } catch (e) { log('codex control', e); }

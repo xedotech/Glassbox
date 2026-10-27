@@ -39,7 +39,7 @@
   },
   "agents": [
     "main lead \"Claude\" model=claude-sonnet-5-5 effort=high state=done",
-    "agent-a1 helper \"general-purpose\" model=claude-sonnet-5-5 effort=null state=done parent=main spawnedBy=s13 task=\"Check that badge.svg is valid SVG and answer in on\""
+    "agent-a1 helper \"Check the badge\" model=claude-sonnet-5-5 effort=null state=done parent=main spawnedBy=s13 task=\"Check that badge.svg is valid SVG and answer in on\""
   ],
   "turns": [
     "p1 main done"

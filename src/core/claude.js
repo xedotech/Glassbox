@@ -12,6 +12,23 @@ const MAIN = 'main';
 const DENIED = /doesn't want to proceed|was rejected by the user|user (rejected|denied)|Permission to use .* (has been|was) denied|blocked by (a )?hook|tool use was rejected/i;
 const INTERRUPTED = /^\[Request interrupted by user/;
 
+// A helper is best named by the short description its lead gave the hand-off; failing that,
+// by its type. Generic types like "general-purpose" say less than the job itself.
+function helperName(spawn, a) {
+  return spawn.meta.helperDesc || (a.name && a.name !== a.role ? a.name : null) || spawn.meta.helperType || a.role || 'Helper';
+}
+
+// A short name from a helper's job, for helpers started without a description:
+// "You are a hostile reviewer for a top security venue. …" → "Hostile reviewer for a top security venue".
+function taskName(text) {
+  let s = String(text || '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^(you are|you're|act as|your (job|task|role) is( to)?)\s+(a |an |the )?/i, '');
+  s = s.split(/[.;:!?](?=\s|$)|\n|—|\s[-–]\s/)[0].trim();
+  if (!s) return 'Helper';
+  s = s[0].toUpperCase() + s.slice(1);
+  return s.length > 44 ? s.slice(0, 43).replace(/\s+\S*$/, '').replace(/[,;:\s]+$/, '') + '…' : s;
+}
+
 function ts(o) { const t = o && o.timestamp ? Date.parse(o.timestamp) : NaN; return Number.isNaN(t) ? null : t; }
 
 // Pull {title, url} pairs out of a WebSearch result, whatever nesting this version used.
@@ -119,7 +136,8 @@ class ClaudeReader {
         this.helperSeen.add(agent);
         const spawn = this.spawnByPrompt.get(k.text.trim());
         const a = b.agent(agent, { parent: MAIN, task: clip(k.text, 4000), startedAt: t });
-        if (spawn) { b.link(spawn.id, agent, 'spawned'); a.spawnedBy = spawn.id; if (!a.name) a.name = spawn.meta.helperType || null; }
+        if (spawn) { b.link(spawn.id, agent, 'spawned'); a.spawnedBy = spawn.id; a.name = helperName(spawn, a); }
+        else if (!a.name || a.name === a.role) a.name = taskName(k.text);
         return;
       }
       b.step({ kind: 'note', agent, t, title: 'Message from the lead', text: k.text, src });
@@ -170,7 +188,7 @@ class ClaudeReader {
         const key = `agent-${r.agentId}`;
         const a = b.agent(key, { parent: agent });
         a.spawnedBy = s.id;
-        if (!a.name) a.name = s.meta.helperType || null;
+        a.name = helperName(s, a);
         a.state = status === 'done' ? 'done' : status === 'blocked' ? 'blocked' : 'failed';
         a.endedAt = t;
         b.link(s.id, key, 'spawned');
@@ -235,6 +253,7 @@ class ClaudeReader {
     const meta = {};
     if (d.kind === 'tool' && d.sub === 'spawn-agent') {
       meta.helperType = input.subagent_type || input.agent_type || 'helper';
+      if (input.description) meta.helperDesc = oneLine(input.description, 40);
       meta.handoff = clip(input.prompt || '', 4000);
       if (input.prompt) this.spawnByPrompt.set(String(input.prompt).trim(), null);
     }
@@ -288,7 +307,9 @@ class ClaudeReader {
         return;
       }
       case 'edited_text_file':
-        b.step({ kind: 'you', sub: 'edit', agent: MAIN, t, title: `You edited ${path.basename(a.filename || '')}`, files: a.filename ? [this.abs(a.filename)] : [], src });
+        // Claude Code noticed a file change it didn't make: the person, another program or
+        // another agent changed it. The record doesn't say which.
+        b.step({ kind: 'note', sub: 'edit', agent: MAIN, t, title: `${path.basename(a.filename || 'A file')} changed outside Claude`, files: a.filename ? [this.abs(a.filename)] : [], src });
         return;
       case 'hook_additional_context':
         b.step({ kind: 'hook', agent, t, title: `${a.hookName || a.hookEvent || 'A hook'} added a note for the agent`, text: Array.isArray(a.content) ? a.content.join('\n') : a.content, src });

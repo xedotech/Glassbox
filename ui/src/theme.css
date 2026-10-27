@@ -1,0 +1,62 @@
+/* Design tokens. Dark comes from the Studio board (docs/design/Studio.dc.html); light is
+   its daytime twin. The artwork agents make always keeps its own colours. */
+:root {
+  --sans: 'Archivo Variable', Archivo, 'Segoe UI', system-ui, sans-serif;
+  --mono: 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace;
+  --r: 8px;
+  --pad: 1;
+  --row: 30px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --t: 160ms;
+}
+
+:root, [data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #141414; --panel: #181818; --bar: #1B1B1B; --raised: #222222; --raised-2: #262626; --hover: #2A2A2A; --monitor: #0F0F0F;
+  --line: #2C2C2C; --line-2: #222222; --line-3: #333333;
+  --text: #EDEDED; --text-2: #CFCFCF; --muted: #A0A0A0; --faint: #8A8A8A;
+  --thought: #2B2640; --thought-on: #4A3F80; --thought-soft: #201E2A; --thought-text: #D6CFFF; --thought-label: #B9AEFF; --thought-quote: #E4E0FF;
+  --ok: #9BDB4D; --bad: #FF6B5E; --wait: #FFD27A; --working: #F5B54A;
+  --code-bg: #101010; --add: #8CC63F; --add-bg: #1B2414; --del: #FF8A80; --del-bg: #2A1615; --hunk: #8AA4C8;
+  --shadow: 0 20px 50px rgba(0, 0, 0, .5);
+  --scrim: rgba(0, 0, 0, .45);
+  --a0: #E8A33D; --a1: #3CB4DC; --a2: #E06AA6; --a3: #8CC63F; --a4: #B48CFF; --a5: #4FD1A5; --a6: #F2D45C; --a7: #FF8F6B;
+  --accent: #FF6A2B; --accent-text: #FF8A57; --accent-soft: #2A1810; --accent-line: #5C2A14; --on-accent: #141414;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #EFEEEA; --panel: #F7F6F3; --bar: #FBFAF8; --raised: #ECEAE5; --raised-2: #E4E2DC; --hover: #E6E4DF; --monitor: #E6E4DE;
+  --line: #DAD7D0; --line-2: #E6E3DD; --line-3: #CFCBC3;
+  --text: #171717; --text-2: #2E2E2E; --muted: #5F5F5F; --faint: #7A7A7A;
+  --thought: #E7E2FF; --thought-on: #CFC5FF; --thought-soft: #F1EEFF; --thought-text: #3A2F86; --thought-label: #5A48D6; --thought-quote: #2D2470;
+  --ok: #3D8B1F; --bad: #D23B2E; --wait: #A36B00; --working: #C9861F;
+  --code-bg: #FBFAF8; --add: #2F7D17; --add-bg: #E6F3DC; --del: #C0392B; --del-bg: #FBE4E1; --hunk: #4C6A94;
+  --shadow: 0 16px 40px rgba(40, 30, 10, .16);
+  --scrim: rgba(30, 25, 15, .25);
+  --a0: #C9861F; --a1: #1C8DB5; --a2: #C93F87; --a3: #4E9A1E; --a4: #7C5CE0; --a5: #179C77; --a6: #A68A00; --a7: #D9603A;
+  --accent: #E85A1C; --accent-text: #C24A12; --accent-soft: #FCE8DD; --accent-line: #F4C3A8; --on-accent: #FFFFFF;
+}
+
+/* Accents (the signal colour: playhead, primary button, live). */
+[data-theme='dark'][data-accent='blue'] { --accent: #4C8DFF; --accent-text: #7EAEFF; --accent-soft: #14213A; --accent-line: #22427A; --on-accent: #0E1420; }
+[data-theme='dark'][data-accent='green'] { --accent: #3FBF7F; --accent-text: #6FD9A2; --accent-soft: #11261C; --accent-line: #1F5A3D; --on-accent: #0E1A14; }
+[data-theme='dark'][data-accent='violet'] { --accent: #A78BFA; --accent-text: #C4B2FF; --accent-soft: #221B3A; --accent-line: #43367A; --on-accent: #15112A; }
+[data-theme='dark'][data-accent='pink'] { --accent: #F0609A; --accent-text: #FF8DB8; --accent-soft: #2E1420; --accent-line: #6A2443; --on-accent: #1E0E15; }
+[data-theme='dark'][data-accent='amber'] { --accent: #F5B54A; --accent-text: #FFCF7A; --accent-soft: #2A2112; --accent-line: #5E4518; --on-accent: #1E160A; }
+[data-theme='light'][data-accent='blue'] { --accent: #2456D6; --accent-text: #1D47B3; --accent-soft: #E1E9FB; --accent-line: #AFC3F2; --on-accent: #FFFFFF; }
+[data-theme='light'][data-accent='green'] { --accent: #1F8A55; --accent-text: #187046; --accent-soft: #DDF1E6; --accent-line: #A6D8BC; --on-accent: #FFFFFF; }
+[data-theme='light'][data-accent='violet'] { --accent: #6D45D9; --accent-text: #5A36BD; --accent-soft: #ECE6FC; --accent-line: #C9B9F4; --on-accent: #FFFFFF; }
+[data-theme='light'][data-accent='pink'] { --accent: #C93072; --accent-text: #A9255E; --accent-soft: #FBE2EC; --accent-line: #F0B3CC; --on-accent: #FFFFFF; }
+[data-theme='light'][data-accent='amber'] { --accent: #B87A0F; --accent-text: #93610B; --accent-soft: #F8EBD2; --accent-line: #E6CB91; --on-accent: #FFFFFF; }
+
+/* Text size: everything is sized in rem from this. */
+html { font-size: 13px; }
+[data-text='s'] { font-size: 12px; }
+[data-text='l'] { font-size: 14.5px; }
+[data-text='xl'] { font-size: 16px; }
+
+[data-density='compact'] { --pad: .72; --row: 24px; }
+
+[data-motion='reduced'] *, [data-motion='reduced'] *::before, [data-motion='reduced'] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; } }

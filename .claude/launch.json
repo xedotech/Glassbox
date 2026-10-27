@@ -1,6 +1,19 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "design-boards", "runtimeExecutable": "node", "runtimeArgs": ["tools/dev/serve.js", "5199"], "port": 5199 }
+    { "name": "design-boards", "runtimeExecutable": "node", "runtimeArgs": ["tools/dev/serve.js", "5199"], "port": 5199 },
+    {
+      "name": "glassbox",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["src/main.js"],
+      "port": 4399,
+      "env": {
+        "GLASSBOX_PORT": "4399",
+        "GLASSBOX_NO_WINDOW": "1",
+        "GLASSBOX_STAY": "1",
+        "GLASSBOX_DEV_TOKEN": "0123456789abcdef0123456789abcdef",
+        "GLASSBOX_DATA_DIR": ".cache/dev-data"
+      }
+    }
   ]
 }

@@ -43,7 +43,8 @@ test('Claude Code transcript with a helper', () => {
   const spawn = s.steps.find((x) => x.tool === 'Agent');
   assert.equal(lead.kind, 'lead');
   assert.equal(helper.spawnedBy, spawn.id, 'the helper is linked to the step that started it');
-  assert.equal(helper.name, 'general-purpose');
+  assert.equal(helper.name, 'Check the badge', 'a helper is named by the description its lead gave the hand-off');
+  assert.equal(helper.role, 'general-purpose');
   assert.ok(s.links.some((l) => l.from === spawn.id && l.to === 'agent-a1' && l.kind === 'spawned'));
 
   const badge = s.artifacts.find((a) => a.name === 'badge.svg');

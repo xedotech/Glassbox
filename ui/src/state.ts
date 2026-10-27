@@ -1,0 +1,164 @@
+// Everything the window knows, as signals: the run list, the open run (kept up to date
+// by live deltas), what's selected, where the playhead is, and appearance preferences.
+import { signal, computed, batch } from '@preact/signals';
+import type { Agent, Artifact, Delta, Prefs, RunSummary, Snapshot, Step, Turn, Run, Link } from './types';
+import { get, post } from './api';
+import { TimeMap } from './timemap';
+
+// ---------- routing: #/ and #/run/<id> ----------
+export type Route = { page: 'home' } | { page: 'run'; id: string };
+function parseHash(): Route {
+  const m = location.hash.match(/^#\/run\/([^/?]+)/);
+  return m ? { page: 'run', id: decodeURIComponent(m[1]) } : { page: 'home' };
+}
+export const route = signal<Route>(parseHash());
+window.addEventListener('hashchange', () => { route.value = parseHash(); });
+export function go(r: Route) { location.hash = r.page === 'run' ? `#/run/${encodeURIComponent(r.id)}` : '#/'; }
+
+// ---------- run list ----------
+export const runs = signal<RunSummary[]>([]);
+export const connected = signal(true);
+export const loadError = signal<string | null>(null);
+export async function loadRuns() {
+  try { runs.value = (await get<{ runs: RunSummary[] }>('/api/runs')).runs; loadError.value = null; } catch (e) { loadError.value = (e as Error).message; }
+}
+
+// ---------- the open run ----------
+// Kept as plain arrays and maps that live updates change in place; `rev` tells views to redraw.
+export class RunData {
+  run: Run;
+  steps: Step[] = [];
+  byId = new Map<string, Step>();
+  agents = new Map<string, Agent>();
+  agentOrder: string[] = [];
+  turns: Turn[] = [];
+  artifacts = new Map<string, Artifact>();
+  links: Link[] = [];
+  constructor(s: Snapshot) {
+    this.run = s.run;
+    for (const a of s.agents) this.putAgent(a);
+    this.turns = s.turns;
+    this.steps = s.steps;
+    for (const st of s.steps) this.byId.set(st.id, st);
+    for (const a of s.artifacts) this.artifacts.set(a.id, a);
+    this.links = s.links;
+  }
+  putAgent(a: Agent) { if (!this.agents.has(a.id)) this.agentOrder.push(a.id); this.agents.set(a.id, a); }
+  apply(d: Delta) {
+    if (d.run) this.run = d.run;
+    for (const a of d.agents) this.putAgent(a);
+    for (const t of d.turns) { const i = this.turns.findIndex((x) => x.id === t.id); if (i >= 0) this.turns[i] = t; else this.turns.push(t); }
+    for (const a of d.artifacts) this.artifacts.set(a.id, a);
+    this.links.push(...d.links);
+    for (const s of d.steps) {
+      const old = this.byId.get(s.id);
+      this.byId.set(s.id, s);
+      if (old) { const i = this.steps.indexOf(old); if (i >= 0) { this.steps[i] = s; if ((old.t || 0) === (s.t || 0)) continue; this.steps.splice(i, 1); } }
+      // Insert in time order; live steps almost always go at the end.
+      let i = this.steps.length;
+      while (i > 0 && (this.steps[i - 1].t || 0) > (s.t || 0)) i--;
+      this.steps.splice(i, 0, s);
+    }
+  }
+  // The run's time with idle stretches squeezed out (see timemap.ts), rebuilt when it changes.
+  private tm: TimeMap | null = null;
+  private tmKey = '';
+  get timemap(): TimeMap {
+    const [lo, hi] = this.range;
+    const key = `${this.steps.length}:${lo}:${Math.round(hi / 1000)}`;
+    if (!this.tm || key !== this.tmKey) {
+      const iv: [number, number][] = [];
+      for (const s of this.steps) if (s.t) iv.push([s.t, s.end && s.end > s.t ? s.end : s.t]);
+      this.tm = new TimeMap(iv, lo, hi);
+      this.tmKey = key;
+    }
+    return this.tm;
+  }
+
+  // When the run started and when its last thing happened (or now, while it's live).
+  get range(): [number, number] {
+    let lo = Infinity, hi = 0;
+    for (const s of this.steps) { if (s.t) { lo = Math.min(lo, s.t); hi = Math.max(hi, s.end || s.t); } }
+    if (!isFinite(lo)) lo = this.run.startedAt || Date.now();
+    if (this.run.live) hi = Math.max(hi, Date.now());
+    if (hi <= lo) hi = lo + 1000;
+    return [lo, hi];
+  }
+}
+
+export const current = signal<RunData | null>(null);
+export const rev = signal(0); // bumps whenever the open run changes
+export const runError = signal<string | null>(null);
+export const selected = signal<string | null>(null); // step id
+export const playhead = signal<number | null>(null); // a picked moment; null = following live / the end
+export const playing = signal(false);
+export const speed = signal(8);
+export const following = signal(true);
+export const artifactOpen = signal<string | null>(null); // artifact id shown in the monitor
+
+export async function openRun(id: string) {
+  batch(() => { current.value = null; runError.value = null; selected.value = null; playhead.value = null; playing.value = false; following.value = true; artifactOpen.value = null; });
+  try {
+    const snap = await get<Snapshot>(`/api/run?id=${encodeURIComponent(id)}`);
+    if (route.value.page === 'run' && route.value.id === id) { current.value = new RunData(snap); rev.value++; }
+  } catch (e) { runError.value = (e as Error).message; }
+}
+
+export function applyDelta(id: string, d: Delta) {
+  const c = current.value;
+  if (!c || c.run.id !== id) return;
+  c.apply(d);
+  rev.value++;
+}
+
+// Full detail of steps that came trimmed, fetched when a step is shown in full.
+const full = new Map<string, Step>();
+const fullRev = signal(0);
+export function fullStep(s: Step | null | undefined): Step | null {
+  fullRev.value;
+  if (!s) return null;
+  if (!s.trimmed) return s;
+  const c = current.value;
+  const k = `${c ? c.run.id : ''}/${s.id}`;
+  const f = full.get(k);
+  if (f && f.status === s.status && f.end === s.end) return f;
+  if (!full.has(k + '?') && c) {
+    full.set(k + '?', s);
+    get<Step>(`/api/run/step?id=${encodeURIComponent(c.run.id)}&step=${encodeURIComponent(s.id)}`)
+      .then((x) => { full.set(k, x); fullRev.value++; })
+      .catch(() => { /* keep showing the trimmed step */ })
+      .finally(() => full.delete(k + '?'));
+  }
+  return s;
+}
+
+export const selectedStep = computed(() => { rev.value; const c = current.value; return c && selected.value ? fullStep(c.byId.get(selected.value)) : null; });
+
+// Pick a step: the playhead moves to it and every view shows it.
+export function pick(stepId: string | null) {
+  const c = current.value;
+  batch(() => {
+    selected.value = stepId;
+    const s = stepId && c ? c.byId.get(stepId) : null;
+    if (s && s.t) { playhead.value = s.t; following.value = false; }
+  });
+}
+export function backToLive() { batch(() => { selected.value = null; playhead.value = null; following.value = true; playing.value = false; }); }
+
+// ---------- appearance ----------
+export const DEFAULT_PREFS: Prefs = { theme: 'system', accent: 'signal', textSize: 'm', density: 'comfortable', motion: 'full' };
+export const prefs = signal<Prefs>(DEFAULT_PREFS);
+export async function loadPrefs() {
+  try { const s = await get<{ ui: Partial<Prefs> }>('/api/settings'); prefs.value = { ...DEFAULT_PREFS, ...(s.ui || {}) }; } catch { /* keep defaults */ }
+}
+export function setPref<K extends keyof Prefs>(k: K, v: Prefs[K]) {
+  prefs.value = { ...prefs.value, [k]: v };
+  post('/api/settings', { ui: { [k]: v } }).catch(() => { /* saved next time */ });
+}
+
+// Panels the person opened or closed by hand. null = let the layout decide.
+export const binOpen = signal<boolean | null>(null);
+export const inspectorOpen = signal<boolean | null>(null);
+export const timelineFolded = signal<boolean | null>(null);
+export const readingBack = signal(false);
+export const settingsOpen = signal(false);

@@ -8,16 +8,23 @@
     "build": "node build/build.js",
     "test": "node --test tests/*.test.js",
     "core": "node src/core/cli.js",
-    "make-samples": "node tools/make-samples.js"
+    "make-samples": "node tools/make-samples.js",
+    "ui": "vite build",
+    "ui:watch": "vite build --watch",
+    "typecheck": "tsc -p ui"
   },
   "license": "MIT",
   "devDependencies": {
-    "@fontsource-variable/instrument-sans": "^5.3.0",
-    "@fontsource/fragment-mono": "^5.3.0",
-    "@fontsource/instrument-serif": "^5.3.0",
-    "esbuild": "^0.25.12",
+    "@fontsource-variable/archivo": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@preact/preset-vite": "^2.10.6",
+    "@preact/signals": "^2.11.3",
+    "esbuild": "^0.28.0",
     "postject": "^1.0.0-alpha.6",
-    "resedit": "^3.1.0"
+    "preact": "^11.0.2",
+    "resedit": "^3.1.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5"
   },
   "private": true
 }

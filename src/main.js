@@ -13,22 +13,29 @@ const { Accounts } = require('./accounts');
 const { Agents } = require('./agents');
 const { Demo, DEMO_ID } = require('./demo');
 const { openWindow } = require('./window');
+const { RunsApi } = require('./runs-api');
 
 const VERSION = '0.1.0';
 const BASE_PORT = Number(process.env.GLASSBOX_PORT) || 4377;
 
+// The interface is built by Vite into dist/ui (npm run ui). The packaged exe carries those
+// files inside it (build/build.js writes assets.generated.js); from source they're read from disk.
 let ASSETS = null;
 try { ASSETS = require('./assets.generated.js'); } catch { ASSETS = null; }
-// Running from source (not the packaged exe): always serve the live ui/ files.
 let IS_SEA = false;
 try { IS_SEA = require('node:sea').isSea(); } catch { IS_SEA = false; }
-const DEV_UI = !IS_SEA && fs.existsSync(path.join(__dirname, '..', 'ui', 'app.js'));
-function asset(name) {
-  if (!DEV_UI && ASSETS && ASSETS[name] != null) return ASSETS[name];
-  if (name === 'fonts.css') return fontsCss();
-  return fs.readFileSync(path.join(__dirname, '..', 'ui', name), 'utf8');
+const UI_DIR = path.join(__dirname, '..', 'dist', 'ui');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.json': 'application/json' };
+function asset(rel) {
+  if (!/^[\w./-]+$/.test(rel) || rel.includes('..')) return null;
+  const type = TYPES[path.extname(rel)];
+  if (!type) return null;
+  if (IS_SEA || (ASSETS && !fs.existsSync(UI_DIR))) {
+    const a = ASSETS && ASSETS.files && ASSETS.files[rel];
+    return a ? { type, body: Buffer.from(a, 'base64') } : null;
+  }
+  try { return { type, body: fs.readFileSync(path.join(UI_DIR, rel)) }; } catch { return null; }
 }
-const TYPES = { 'index.html': 'text/html; charset=utf-8', 'app.css': 'text/css; charset=utf-8', 'fonts.css': 'text/css; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'icon.svg': 'image/svg+xml' };
 
 // Appearance and layout choices the interface saves: only known keys, only allowed values.
 const UI_PREFS = {
@@ -45,23 +52,6 @@ function cleanUi(u) {
   for (const [k, [lo, hi]] of Object.entries(UI_NUMS)) if (typeof u[k] === 'number' && isFinite(u[k])) out[k] = u[k] === 0 ? 0 : Math.round(Math.min(hi, Math.max(lo, u[k])));
   for (const k of UI_BOOLS) if (typeof u[k] === 'boolean') out[k] = u[k];
   return out;
-}
-
-// The typefaces ship inside the app (no internet needed). From source, read them from node_modules.
-function fontsCss() {
-  const nm = path.join(__dirname, '..', 'node_modules');
-  const face = (family, file, extra) => {
-    const b64 = fs.readFileSync(path.join(nm, file)).toString('base64');
-    return `@font-face{font-family:'${family}';font-display:swap;${extra}src:url(data:font/woff2;base64,${b64}) format('woff2');}`;
-  };
-  try {
-    return [
-      face('Instrument Sans', '@fontsource-variable/instrument-sans/files/instrument-sans-latin-standard-normal.woff2', 'font-style:normal;font-weight:400 700;font-stretch:75% 100%;'),
-      face('Instrument Serif', '@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2', 'font-style:normal;font-weight:400;'),
-      face('Instrument Serif', '@fontsource/instrument-serif/files/instrument-serif-latin-400-italic.woff2', 'font-style:italic;font-weight:400;'),
-      face('Fragment Mono', '@fontsource/fragment-mono/files/fragment-mono-latin-400-normal.woff2', 'font-style:normal;font-weight:400;'),
-    ].join('\n');
-  } catch { return '/* fonts not installed; system fonts in use */'; }
 }
 
 // ---------- logging (the Windows build has no console) ----------
@@ -82,8 +72,10 @@ class App {
     this.configFile = path.join(DATA, 'config.json');
     this.config = { hookKey: crypto.randomBytes(18).toString('hex'), liveControl: false, answerPromptsHere: false, recentCwds: [], ...readJson(this.configFile, {}) };
     this.saveConfig();
-    this.token = crypto.randomBytes(24).toString('hex');
+    // A fixed token is only honoured when running from source, for local testing.
+    this.token = (!IS_SEA && /^[a-f0-9]{32,}$/.test(process.env.GLASSBOX_DEV_TOKEN || '')) ? process.env.GLASSBOX_DEV_TOKEN : crypto.randomBytes(24).toString('hex');
     this.clients = new Set();
+    this.runs = new RunsApi(this);
     this.hookSessions = new Map();
     this.store = new Store();
     this.control = new Control(this);
@@ -95,8 +87,9 @@ class App {
 
   saveConfig() { try { writeJsonAtomic(this.configFile, this.config); } catch (e) { log('config save failed', e); } }
 
-  broadcast(type, data) {
-    const msg = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+  broadcast(type, data) { this.broadcastRaw(type, JSON.stringify(data)); }
+  broadcastRaw(type, json) {
+    const msg = `event: ${type}\ndata: ${json}\n\n`;
     for (const c of this.clients) { try { c.write(msg); } catch { /* dropped */ } }
   }
 
@@ -201,16 +194,21 @@ class App {
       return res.end();
     }
 
-    const file = p === '/' ? 'index.html' : p.slice(1);
-    if (req.method === 'GET' && TYPES[file]) {
-      const extra = file === 'index.html' ? { 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'" } : {};
-      return this.send(res, 200, asset(file), TYPES[file], extra);
+    if (req.method === 'GET' && !p.startsWith('/api/')) {
+      const a = asset(p === '/' ? 'index.html' : p.slice(1));
+      if (a) {
+        const extra = a.type.startsWith('text/html') ? { 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'" } : {};
+        // Built files have content hashes in their names, so they can be cached; the page itself can't.
+        if (p.startsWith('/assets/')) extra['Cache-Control'] = 'public, max-age=31536000, immutable';
+        return this.send(res, 200, a.body, a.type, extra);
+      }
+      if (p === '/' || p === '/index.html') return this.send(res, 500, '<!doctype html><meta charset=utf-8><title>Glassbox</title><p style="font-family:system-ui">The interface hasn\'t been built yet. Run <code>npm run ui</code>.</p>', 'text/html; charset=utf-8');
     }
 
     try {
       const out = await this.api(req, url, p);
       if (out === undefined) return this.send(res, 404, { error: 'Not found' });
-      return this.send(res, 200, out);
+      return this.send(res, 200, out && out.__json !== undefined ? out.__json : out);
     } catch (e) {
       if (!e.userFacing) log('api error', p, e);
       return this.send(res, e.userFacing ? 400 : 500, { error: e.userFacing ? e.message : `Something went wrong: ${e.message}`, needsSignIn: !!e.needsSignIn });
@@ -223,6 +221,8 @@ class App {
     const sid = body.sid || url.searchParams.get('id');
 
     if (get && p === '/api/stream') return this.stream(req, url) || null;
+    if (get) { const j = this.runs.get(p, url); if (j !== undefined) return { __json: j }; }
+    if (get && p === '/api/settings') return this.settingsPayload();
     if (get && p === '/api/state') {
       this.accounts.status(false).catch((e) => log('accounts', e));
       return { sessions: this.sessionsPayload(), settings: this.settingsPayload(), accounts: this.accounts.cache };
@@ -386,6 +386,7 @@ class App {
     this.wire();
     this.demo.register();
     this.store.start();
+    this.runs.start();
     if (this.config.liveControl) {
       try { if (this.control.isInstalled()) this.control.refreshInstall(); else this.control.install(); } catch (e) { log('live control', e); }
     }

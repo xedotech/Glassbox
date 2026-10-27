@@ -1,6 +1,6 @@
 import { useEffect } from 'preact/hooks';
 import { effect } from '@preact/signals';
-import { route, runs, connected, loadRuns, openRun, applyDelta, prefs, loadPrefs, current, go, selected, binOpen, inspectorOpen, timelineFolded, playing, settingsOpen, backToLive, pick, readingBack } from '../state';
+import { route, runs, connected, loadRuns, openRun, applyDelta, prefs, loadPrefs, current, go, selected, binOpen, inspectorOpen, timelineFolded, playing, settingsOpen, backToLive, pick, readingBack, artifactOpen } from '../state';
 import { stream } from '../api';
 import { layout } from '../layout';
 import { Home } from './Home';
@@ -34,6 +34,7 @@ function onKey(e: KeyboardEvent) {
     const L = layout.value;
     if (L.binFloats) { binOpen.value = false; return; }
     if (L.inspFloats && inspectorOpen.value) { inspectorOpen.value = false; return; }
+    if (artifactOpen.value) { artifactOpen.value = null; return; }
     if (selected.value) { backToLive(); return; }
     return;
   }

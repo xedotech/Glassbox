@@ -1,0 +1,2 @@
+# The backup is a raw file copy: keep it byte-exact
+file-history/** -text

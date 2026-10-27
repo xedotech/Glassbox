@@ -64,6 +64,7 @@ class ClaudeReader {
     const agent = agentKey || (o.isSidechain && o.agentId ? `agent-${o.agentId}` : MAIN);
     const t = ts(o);
     if (agent === MAIN) {
+      if (o.cwd && !this.firstCwd) this.firstCwd = o.cwd;
       if (o.cwd) b.set('cwd', o.cwd);
       if (o.gitBranch && o.gitBranch !== 'HEAD') b.set('branch', o.gitBranch);
       if (o.entrypoint === 'claude-desktop' && !b.run.app) b.set('app', 'claude-app');
@@ -333,10 +334,22 @@ class ClaudeReader {
   backup(p, v, src, messageId) {
     if (!v || !v.backupFileName || !this.sessionId) return;
     const t = v.backupTime ? Date.parse(v.backupTime) : null;
-    this.b.version(this.abs(p), {
+    this.b.version(this.backupPath(p), {
       key: `fh:${v.backupFileName}`, t, before: true, op: 'snapshot',
       ref: { type: 'backup', session: this.sessionId, file: v.backupFileName, version: v.version || null, messageId: messageId || null },
     });
+  }
+
+  // Backup paths are relative to the folder the session started in, which can differ from
+  // where it works later (sessions move into subfolders). A file already being tracked with
+  // the same path ending is the same file.
+  backupPath(p) {
+    const s = String(p);
+    if (path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s)) return s;
+    const tail = s.replace(/\//g, '\\').toLowerCase();
+    const same = [...this.b.artifacts.values()].filter((a) => String(a.path).replace(/\//g, '\\').toLowerCase().endsWith('\\' + tail));
+    if (same.length === 1) return same[0].path;
+    return path.join(this.firstCwd || this.b.run.cwd || '', s);
   }
 
   abs(p) {

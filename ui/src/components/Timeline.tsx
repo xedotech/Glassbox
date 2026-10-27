@@ -3,7 +3,7 @@
 // the ruler to see the whole run. Blocks closer than a pixel merge, so long runs stay light.
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
-import { playhead, selected, pick, rev, artifactOpen, following, timelineFolded, readingBack, playing } from '../state';
+import { playhead, selected, pick, rev, artifactOpen, following, timelineFolded, readingBack, playing, previewUrl } from '../state';
 import type { RunData } from '../state';
 import { Icon, Mark, StateBadge, agentColor } from '../icons';
 import { clock, hm, oneLine, plural } from '../format';
@@ -240,11 +240,18 @@ export function Timeline({ c, folded }: { c: RunData; folded: boolean }) {
                   </button>
                 );
               }) : null}
-              {row.tiles ? row.tiles.a.versions.filter((v) => !v.before && v.t && v.t >= tLo && v.t <= tHi).map((v) => (
-                <button tabIndex={-1} class={`vtile st-${v.status}${v.step && v.step === sel ? ' on' : ''}`} style={{ left: `${x(v.t!) - LABEL - 13}px` }} title={`${row.tiles!.a.name} v${v.n} · ${clock(v.t)}`} onClick={(e) => { e.stopPropagation(); artifactOpen.value = row.tiles!.a.id; if (v.step) pick(v.step); }} onPointerDown={(e) => e.stopPropagation()}>
-                  <span class="mono">{v.status === 'failed' || v.status === 'blocked' ? '×' : `v${v.n}`}</span>
-                </button>
-              )) : null}
+              {row.tiles ? (() => {
+                const art = row.tiles!.a;
+                const pic = art.kind === 'svg' || art.kind === 'image' || art.kind === 'page-shot';
+                return art.versions.map((v, idx) => ({ v, idx })).filter(({ v }) => !v.before && v.t && v.t >= tLo && v.t <= tHi).map(({ v, idx }) => {
+                  const url = pic && v.status === 'done' ? previewUrl(c.run.id, art, idx) : null;
+                  return (
+                    <button tabIndex={-1} class={`vtile st-${v.status}${v.step && v.step === sel ? ' on' : ''}${url ? ' pic-tile' : ''}`} style={{ left: `${x(v.t!) - LABEL - (url ? 20 : 13)}px` }} title={`${art.name} v${v.n} · ${clock(v.t)}`} onClick={(e) => { e.stopPropagation(); artifactOpen.value = art.id; if (v.step) pick(v.step); }} onPointerDown={(e) => e.stopPropagation()}>
+                      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <span class="mono">{v.status === 'failed' || v.status === 'blocked' ? '×' : `v${v.n}`}</span>}
+                    </button>
+                  );
+                });
+              })() : null}
             </div>
           </div>
         ))}

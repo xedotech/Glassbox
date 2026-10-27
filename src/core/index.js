@@ -71,6 +71,16 @@ class Core extends EventEmitter {
     this.codexHome = opts.codexHome || codexDir();
     this.appRoots = opts.appRoots || claudeAppRoots();
     this.cacheFile = opts.cacheFile === undefined ? path.join(dataDir(), 'index.sqlite') : opts.cacheFile;
+    // Snapshots, renders and page shots live here. null = none (tests).
+    this.cacheDir = opts.cacheDir === undefined ? (this.cacheFile ? path.join(dataDir(), 'cache') : null) : opts.cacheDir;
+    if (this.cacheDir) {
+      fs.mkdirSync(this.cacheDir, { recursive: true });
+      const { Renderer } = require('./render');
+      const { Watcher } = require('./watcher');
+      this.renderer = new Renderer(this.cacheDir);
+      this.watcher = new Watcher(this, this.cacheDir, this.renderer); // replays saved changes
+      this.watching = opts.watch !== false; // and, unless turned off, watches live runs' folders
+    }
     this.db = new CodexDb(this.codexHome);
     this.runs = new Map(); // id -> descriptor (where its records live) + summary
     this.open_ = new Map(); // id -> { b, reader, tails, usedAt }
@@ -82,7 +92,26 @@ class Core extends EventEmitter {
     this.scanTimer = setInterval(() => this.scan(), 4000);
     this.tailTimer = setInterval(() => this.tailAll(), 500);
   }
-  stop() { clearInterval(this.scanTimer); clearInterval(this.tailTimer); this.db.close(); if (this.cache) try { this.cache.close(); } catch { /* ignore */ } }
+  stop() { clearInterval(this.scanTimer); clearInterval(this.tailTimer); this.db.close(); if (this.watcher) this.watcher.close(); if (this.cache) try { this.cache.close(); } catch { /* ignore */ } }
+
+  // A change Glassbox's own watcher saw (a file, or a page snapshot): add it to the open run.
+  addWatched(id, rec) {
+    const o = this.open_.get(id);
+    if (o) this.applyWatched(o.b, rec);
+  }
+
+  applyWatched(b, rec) {
+    if (rec.kind === 'file') {
+      // Credit the change to the command that was running (if the run wasn't open when it happened, find it now).
+      let s = rec.step ? b.steps.find((x) => x.id === rec.step) : null;
+      if (!s) for (let i = b.steps.length - 1; i >= 0; i--) { const x = b.steps[i]; if (x.sub === 'command' && x.t && x.t <= rec.t + 1000) { if (rec.t - (x.end || x.t) < 10 * 60 * 1000) s = x; break; } }
+      if (s) rec = { ...rec, step: s.id };
+      b.version(rec.path, { key: `disk:${rec.hash}:${rec.t}`, t: rec.t, step: rec.step || null, agent: s ? s.agent : null, op: 'changed', ref: { type: 'disk', file: rec.file } });
+    } else if (rec.kind === 'page') {
+      b.version(`page:${rec.url}`, { key: `page:${rec.file}`, t: rec.t, op: 'snapshot', kind: 'page-shot', name: rec.url.replace(/^https?:\/\//, '').replace(/\/$/, ''), ref: { type: 'disk', file: rec.file, mime: 'image/png' } });
+      b.limit('page-shots', 'Page snapshots are taken by Glassbox from the running dev server after each change. They show the page as it looked a moment after the change, not the exact instant.');
+    }
+  }
 
   // ================= discovery =================
   scan() {
@@ -93,6 +122,7 @@ class Core extends EventEmitter {
     this.runs = found;
     this.summarise();
     const l = this.list();
+    if (this.watcher && this.watching) this.watcher.sync(l.filter((r) => r.live));
     const sig = l.map((r) => `${r.id}:${r.updatedAt}:${r.title || ''}:${r.live}`).join('|');
     if (sig !== this.listSig) { this.listSig = sig; this.emit('runs', l); }
     return l;
@@ -351,6 +381,7 @@ class Core extends EventEmitter {
     o = { r, b, tails: [], usedAt: Date.now() };
     if (r.source === 'codex') this.loadCodex(o); else this.loadClaude(o);
     if (r.app && r.app.title && !b.run.title) b.set('title', r.app.title);
+    if (this.watcher) for (const rec of this.watcher.records(id)) this.applyWatched(b, rec);
     b.set('live', this.isLive(r));
     o.reader.finish({ live: b.run.live });
     b.settle(b.run.live);

@@ -215,7 +215,7 @@ class RunBuilder {
     const k = process.platform === 'win32' ? key.toLowerCase() : key;
     let a = this.artifacts.get(k);
     if (!a) {
-      a = { id: `a${this.artifacts.size + 1}`, path: filePath, name: base(filePath), kind: props.kind || artifactKind(filePath), versions: [], madeBy: new Set() };
+      a = { id: `a${this.artifacts.size + 1}`, path: filePath, name: props.name || base(filePath), kind: props.kind || artifactKind(filePath), versions: [], madeBy: new Set() };
       this.artifacts.set(k, a);
     }
     if (props.kind) a.kind = props.kind;
@@ -225,20 +225,32 @@ class RunBuilder {
 
   // One version of an artifact. `ref` says where its content can be rebuilt from
   // (an edit, a write, a patch, a backup snapshot, a saved image); `op` what happened.
-  version(filePath, { t, step = null, agent = null, op, ref, before = false, status = 'done', key = null, kind = null }) {
-    const a = this.artifact(filePath, kind ? { kind } : {});
+  version(filePath, { t, step = null, agent = null, op, ref, before = false, status = 'done', key = null, kind = null, name = null }) {
+    const a = this.artifact(filePath, { ...(kind ? { kind } : {}), ...(name ? { name } : {}) });
     if (key) {
       const existing = a.versions.find((v) => v.key === key);
       if (existing) { Object.assign(existing, { status, t: t || existing.t }); this.renumber(a); this.changed.artifacts.add(this.keyOf(a)); return existing; }
     }
-    const v = { n: 0, key, t: t || null, step, agent, op, ref, before, status };
+    const v = { n: 0, key, t: t || null, bt: before ? t || null : undefined, step, agent, op, ref, before, status };
     a.versions.push(v);
+    this.align(a);
     // Keep versions in time order; "before" snapshots sort ahead of the change made at the same moment.
     a.versions.sort((x, y) => (x.t || 0) - (y.t || 0) || (y.before ? 1 : 0) - (x.before ? 1 : 0));
     this.renumber(a);
     if (agent) a.madeBy.add(agent);
     if (step) this.link(step, a.id, 'made');
     return v;
+  }
+
+  // A backup is made the moment a file is first changed in a turn, a little after the agent's
+  // message asked for the change. Place each backup just before the change it was made for.
+  align(a) {
+    const changes = a.versions.filter((x) => !x.before && x.t);
+    for (const b of a.versions) {
+      if (!b.before || !b.bt) continue;
+      const x = changes.find((c) => c.t <= b.bt && c.t >= b.bt - 120000);
+      b.t = x ? Math.min(b.bt, x.t - 1) : b.bt;
+    }
   }
 
   // Only changes that happened (or are happening) get a version number. A refused or

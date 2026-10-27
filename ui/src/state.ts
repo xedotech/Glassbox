@@ -148,8 +148,18 @@ export function backToLive() { batch(() => { selected.value = null; playhead.val
 // ---------- appearance ----------
 export const DEFAULT_PREFS: Prefs = { theme: 'system', accent: 'signal', textSize: 'm', density: 'comfortable', motion: 'full' };
 export const prefs = signal<Prefs>(DEFAULT_PREFS);
+export const settings = signal<{ previewKey: string; liveControl?: boolean; answerPromptsHere?: boolean; [k: string]: unknown } | null>(null);
 export async function loadPrefs() {
-  try { const s = await get<{ ui: Partial<Prefs> }>('/api/settings'); prefs.value = { ...DEFAULT_PREFS, ...(s.ui || {}) }; } catch { /* keep defaults */ }
+  try { const s = await get<{ ui: Partial<Prefs>; previewKey: string }>('/api/settings'); settings.value = s; prefs.value = { ...DEFAULT_PREFS, ...(s.ui || {}) }; } catch { /* keep defaults */ }
+}
+
+// Address of one version's preview (pictures, pages). Versions are numbered by their place
+// in the artifact's version list, which the server builds in the same order.
+export function previewUrl(runId: string, a: { id: string; path: string; name: string; kind: string }, index: number) {
+  const key = settings.value && settings.value.previewKey;
+  if (!key) return null;
+  const name = a.kind === 'page-shot' ? a.name : (a.path.split(/[\\/]/).pop() || a.name);
+  return `/p/${key}/${encodeURIComponent(runId)}/${a.id}/${index}/${encodeURIComponent(name)}`;
 }
 export function setPref<K extends keyof Prefs>(k: K, v: Prefs[K]) {
   prefs.value = { ...prefs.value, [k]: v };

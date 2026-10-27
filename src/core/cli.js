@@ -41,6 +41,31 @@ if (cmd === 'list') {
   const id = (runs.find((r) => r.id.startsWith(a1)) || {}).id;
   core.open(id);
   console.log(JSON.stringify(core.raw(id, a2), null, 2).slice(0, 8000));
+} else if (cmd === 'versions') {
+  // Rebuild every version of everything made, and check rebuilt edits against Claude Code's own
+  // file-history backups: a backup taken before a turn must equal the file after the turn before.
+  const { Versions } = require('./versions');
+  const vs = new Versions(core);
+  const tally = {}; let match = 0, mismatch = 0; const bad = [];
+  for (const r of runs) {
+    const b = core.open(r.id);
+    for (const a of b.artifacts.values()) {
+      const list = vs.build(r.id, a.id) || [];
+      let prev = null;
+      for (const v of list) {
+        tally[v.status] = (tally[v.status] || 0) + 1;
+        if (v.before && v.text != null && prev && prev.text != null && prev.status !== 'missing') {
+          if (prev.text === v.text || prev.text.replace(/\r\n/g, '\n') === v.text.replace(/\r\n/g, '\n')) match++;
+          else { mismatch++; if (bad.length < 10) bad.push(`${r.id.slice(0, 8)} ${a.name} v${prev.n}`); }
+        }
+        if (!v.before || v.text != null) prev = v;
+      }
+    }
+    core.close(r.id);
+  }
+  console.log('versions by status:', JSON.stringify(tally));
+  console.log(`rebuilt edits checked against file-history backups: ${match} match, ${mismatch} differ`);
+  if (bad.length) console.log('first differences:\n  ' + bad.join('\n  '));
 } else if (cmd === 'check') {
   let total = 0, steps = 0, worst = 0;
   const unknown = {}, problems = [];

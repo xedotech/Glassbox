@@ -18,15 +18,24 @@ export async function post<T>(path: string, data: unknown): Promise<T> {
 
 type Handler = (data: any) => void;
 
-// One event stream for the whole window; it reconnects by itself if the server restarts.
+// One event stream for the whole window. If Glassbox goes away it reconnects, waiting a
+// little longer each time (up to 30 s) instead of retrying every second forever.
 export function stream(handlers: Record<string, Handler>, onState: (up: boolean) => void) {
   let es: EventSource | null = null;
+  let wait = 1000, timer = 0, stopped = false;
   const open = () => {
     es = new EventSource('/api/stream');
-    es.onopen = () => onState(true);
-    es.onerror = () => onState(false);
+    es.onopen = () => { wait = 1000; onState(true); };
+    es.onerror = () => {
+      onState(false);
+      es?.close();
+      if (stopped) return;
+      clearTimeout(timer);
+      timer = window.setTimeout(open, wait);
+      wait = Math.min(30000, wait * 2);
+    };
     for (const [name, fn] of Object.entries(handlers)) es.addEventListener(name, (e) => { try { fn(JSON.parse((e as MessageEvent).data)); } catch { /* ignore a bad message */ } });
   };
   open();
-  return () => es && es.close();
+  return () => { stopped = true; clearTimeout(timer); es?.close(); };
 }

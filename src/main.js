@@ -126,6 +126,7 @@ class App {
       paths: { claude: path.join(claudeDir(), 'projects'), codex: path.join(codexDir(), 'sessions'), data: DATA, settings: this.control.settingsPath },
       recentCwds: this.config.recentCwds || [],
       ui: this.config.ui || {},
+      previewKey: this.runs.previewKey,
     };
   }
 
@@ -184,6 +185,14 @@ class App {
 
     if (p === '/api/ping') return this.send(res, 200, { app: 'glassbox', version: VERSION });
 
+    // Version previews: opened by sandboxed frames and headless Edge (no cookie); the
+    // random preview key in the address is the check.
+    if (req.method === 'GET' && p.startsWith('/p/')) {
+      const r = this.runs.preview(p);
+      if (!r) return this.send(res, 404, 'Not found', 'text/plain; charset=utf-8');
+      return this.send(res, 200, r.body, r.type, { 'Content-Security-Policy': r.csp });
+    }
+
     if (!this.authed(req, url)) {
       if (p === '/' || p === '/index.html') return this.send(res, 401, '<!doctype html><meta charset=utf-8><title>Glassbox</title><body style="font-family:system-ui;background:#0c0f14;color:#cfd6e4;display:grid;place-items:center;height:100vh;margin:0"><p>Open Glassbox from its app icon.</p></body>', 'text/html; charset=utf-8');
       return this.send(res, 401, { error: 'Not signed in to this Glassbox window' });
@@ -203,6 +212,14 @@ class App {
         return this.send(res, 200, a.body, a.type, extra);
       }
       if (p === '/' || p === '/index.html') return this.send(res, 500, '<!doctype html><meta charset=utf-8><title>Glassbox</title><p style="font-family:system-ui">The interface hasn\'t been built yet. Run <code>npm run ui</code>.</p>', 'text/html; charset=utf-8');
+    }
+
+    if (req.method === 'GET' && p === '/api/artifact/render') {
+      try {
+        const file = await this.runs.render(url.searchParams.get('id'), url.searchParams.get('a'), +url.searchParams.get('i'), this.port);
+        if (!file) return this.send(res, 404, { error: 'This version can\'t be pictured.' });
+        return this.send(res, 200, fs.readFileSync(file), 'image/png', { 'Cache-Control': 'private, max-age=86400' });
+      } catch (e) { return this.send(res, 400, { error: e.message }); }
     }
 
     try {

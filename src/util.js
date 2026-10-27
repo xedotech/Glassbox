@@ -14,7 +14,7 @@ function dataDir() {
   if (IS_WIN) base = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
   else if (IS_MAC) base = path.join(HOME, 'Library', 'Application Support');
   else base = process.env.XDG_CONFIG_HOME || path.join(HOME, '.config');
-  const d = process.env.GLASSBOX_DATA_DIR || path.join(base, 'Glassbox');
+  const d = path.resolve(process.env.GLASSBOX_DATA_DIR || path.join(base, 'Glassbox'));
   fs.mkdirSync(d, { recursive: true });
   return d;
 }

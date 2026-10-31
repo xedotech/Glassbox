@@ -128,8 +128,8 @@ class RunsApi {
   }
 
   // GET handlers. Each returns JSON text, or undefined when the path isn't ours.
-  get(p, url) {
-    if (p === '/api/search') return this.search(url);
+  get(p, url, req) {
+    if (p === '/api/search') return this.search(url, req);
     if (p === '/api/runs') {
       return maskedJson({ runs: this.core.list({ source: url.searchParams.get('source') || null, q: url.searchParams.get('q') || null }) });
     }
@@ -178,16 +178,39 @@ class RunsApi {
     return undefined;
   }
 
-  async search(url) {
-    if (this.searching) throw Object.assign(new Error('Another transcript page is being searched. Try again shortly.'), { userFacing: true });
-    this.searching = true;
-    let isolated;
-    try {
-      isolated = new Core({ claudeHome: this.core.claudeHome, codexHome: this.core.codexHome, appRoots: this.core.appRoots, cacheFile: null, cacheDir: null, watch: false });
-      // Reuse discovery descriptors, but never evict a user's open live session.
-      isolated.runs = new Map(this.core.runs);
-      return maskedJson(await require('./core/search').searchRecords(isolated, url.searchParams));
-    } finally { if (isolated) isolated.stop(); this.searching = false; }
+  async search(url, req) {
+    if (!this.searchSessions) this.searchSessions = new Map();
+    const now = Date.now();
+    for (const [key, value] of this.searchSessions) if (now - value.created > 5 * 60 * 1000) this.searchSessions.delete(key);
+    const id = url.searchParams.get('session');
+    let session = id && this.searchSessions.get(id);
+    const query = (url.searchParams.get('q') || '').trim().slice(0, 200);
+    const project = url.searchParams.get('project') || '';
+    if (id && (!session || session.query !== query || session.project !== project)) throw Object.assign(new Error('Search expired or changed. Start a new search.'), { userFacing: true });
+    if (!session) {
+      if (this.searchSessions.size >= 8) this.searchSessions.delete(this.searchSessions.keys().next().value);
+      session = { id: crypto.randomBytes(12).toString('hex'), created: now, query, project, list: this.core.list(), descriptors: [...this.core.runs] };
+      this.searchSessions.set(session.id, session);
+    }
+    const sea = require('node:sea').isSea();
+    const cp = require('node:child_process');
+    const args = sea ? ['--search-worker'] : [path.join(__dirname, 'entry.js'), '--search-worker'];
+    const child = cp.spawn(process.execPath, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    return await new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (err, value) => { if (done) return; done = true; if (req?.res) req.res.off('close', cancel); if (child.connected) child.disconnect(); if (err) reject(err); else resolve(value); };
+      const cancel = () => { if (!done) { child.kill(); finish(Object.assign(new Error('Search cancelled.'), { userFacing: true })); } };
+      if (req?.res) req.res.once('close', cancel);
+      child.once('error', (e) => finish(e));
+      child.once('exit', () => finish(Object.assign(new Error('Search worker stopped unexpectedly.'), { userFacing: true })));
+      child.once('message', (message) => {
+        if (message.error) return finish(Object.assign(new Error(message.error), { userFacing: true }));
+        const page = { ...message.page, session: session.id };
+        if (!page.cursor) this.searchSessions.delete(session.id);
+        finish(null, maskedJson(page));
+      });
+      child.send({ roots: { claudeHome: this.core.claudeHome, codexHome: this.core.codexHome, appRoots: this.core.appRoots }, descriptors: session.descriptors, list: session.list, params: Object.fromEntries(url.searchParams) });
+    });
   }
 }
 

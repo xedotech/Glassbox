@@ -10,23 +10,26 @@ export async function download(path: string, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-async function request(path: string, init: RequestInit): Promise<Response> {
+async function request(path: string, init: RequestInit, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Response> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 20000);
+  const cancel = () => controller.abort();
+  options.signal?.addEventListener('abort', cancel, { once: true });
+  if (options.signal?.aborted) controller.abort();
+  const timer = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 20000);
   try { return await fetch(path, { ...init, signal: controller.signal }); }
-  catch (e) { throw new ApiError((e as Error).name === 'AbortError' ? 'Glassbox took too long to respond. Check the task before retrying; the request may have reached the agent.' : 'Couldn’t reach Glassbox. Check the connection and try again.'); }
-  finally { clearTimeout(timer); }
+  catch (e) { if (options.signal?.aborted) throw e; throw new ApiError((e as Error).name === 'AbortError' ? 'Glassbox took too long to respond. Check the task before retrying; the request may have reached the agent.' : 'Couldn’t reach Glassbox. Check the connection and try again.'); }
+  finally { clearTimeout(timer); options.signal?.removeEventListener('abort', cancel); }
 }
 
-export async function get<T>(path: string): Promise<T> {
-  const r = await request(path, { headers: { accept: 'application/json' } });
+export async function get<T>(path: string, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+  const r = await request(path, { headers: { accept: 'application/json' } }, options);
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError(body.error || `Glassbox couldn't load that (${r.status}).`);
   return body as T;
 }
 
-export async function post<T>(path: string, data: unknown): Promise<T> {
-  const r = await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+export async function post<T>(path: string, data: unknown, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+  const r = await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }, options ?? (path === '/api/pick-folder' ? { timeoutMs: 610000 } : {}));
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError(body.error || `Glassbox couldn't do that (${r.status}).`);
   return body as T;

@@ -1,6 +1,6 @@
-import { useMemo, useState, useEffect } from 'preact/hooks';
+import { useMemo, useState, useEffect, useRef } from 'preact/hooks';
 import { runs, go, loadError, runsLoading, loadRuns } from '../state';
-import { workFilter } from '../navigation';
+import { workFilter, navigationReset } from '../navigation';
 import { Icon, SourceIcon } from '../icons';
 import { newAgentOpen, seedTask } from './TaskDialog';
 import { SOURCE_LABEL, ago, modelLabel, oneLine } from '../format';
@@ -31,8 +31,12 @@ export function Home() {
   const [limit, setLimit] = useState(36);
   const [sort, setSort] = useState(() => saved('gb.sort') || 'recent');
   const [display, setDisplay] = useState(() => saved('gb.display') || 'grid');
+  const resetSeen = useRef(navigationReset.value);
+  const resetFilters = () => { setQ(''); setSource('all'); setProject(''); setAge('all'); setLimit(36); try { for (const k of ['gb.q', 'gb.src', 'gb.proj', 'gb.age']) sessionStorage.removeItem(k); } catch {} };
+  useEffect(() => { if (navigationReset.value !== resetSeen.current) { resetSeen.current = navigationReset.value; resetFilters(); } }, [navigationReset.value]);
   useEffect(() => { document.title = 'Glassbox'; }, []);
   const all = runs.value;
+  const visible = all.filter((r) => !taskMeta.value[r.id]?.archived);
   const projects = useMemo(() => [...new Set(all.map((r) => r.cwd).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b)), [all]);
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -49,8 +53,8 @@ export function Home() {
   return <div class="work-home">
     <header class="page-top"><MenuButton /><span class="page-breadcrumb">Workspace <Icon name="chev" size={13} /> <b>{workFilter.value === 'archived' ? 'Hidden tasks' : workFilter.value === 'all' ? 'All work' : workFilter.value === 'live' ? 'Live activity' : workFilter.value === 'pinned' ? 'Pinned work' : 'Needs you'}</b></span><span class="grow" /><button class="btn subtle" disabled={runsLoading.value} onClick={loadRuns}><Icon name="refresh" size={15} />Refresh</button></header>
     <main class="home-scroll" tabIndex={-1}><div class="home-content">
-      <section class="dashboard-welcome"><div><span class="section-kicker">GLASSBOX / WORKSPACE</span><h1>Your work, in focus.</h1><p>Start a task, review progress, and pick up where you left off.</p></div><button class="btn primary start-task" onClick={() => { newAgentOpen.value = true; }}><Icon name="plus" size={18} />Start a task<Icon name="arrow-right" size={16} /></button></section>
-      <div class="workspace-pulse"><button onClick={() => { workFilter.value = 'live'; }}><span class="pulse-icon"><Icon name="activity" size={19} /></span><span><b>{all.filter((r) => r.live).length}</b><small>Active sessions</small></span><Icon name="chev" size={15} /></button><button onClick={() => { workFilter.value = 'waiting'; }}><span class="pulse-icon attention"><Icon name="ask-you" size={19} /></span><span><b>{all.filter(waiting).length}</b><small>Waiting for you</small></span><Icon name="chev" size={15} /></button><button onClick={() => { workFilter.value = 'pinned'; }}><span class="pulse-icon"><Icon name="pin" size={19} /></span><span><b>{all.filter((r) => taskMeta.value[r.id]?.pinned).length}</b><small>Pinned tasks</small></span><Icon name="chev" size={15} /></button></div>
+      <section class="dashboard-welcome"><div><h1>Your work, in focus.</h1></div><button class="btn primary start-task" onClick={() => { newAgentOpen.value = true; }}><Icon name="plus" size={18} />Start a task<Icon name="arrow-right" size={16} /></button></section>
+      <div class="workspace-pulse"><button onClick={() => { resetFilters(); workFilter.value = 'live'; }}><span class="pulse-icon"><Icon name="activity" size={19} /></span><span><b>{visible.filter((r) => r.live).length}</b><small>Active sessions</small></span><Icon name="chev" size={15} /></button><button onClick={() => { resetFilters(); workFilter.value = 'waiting'; }}><span class="pulse-icon attention"><Icon name="ask-you" size={19} /></span><span><b>{visible.filter(waiting).length}</b><small>Waiting for you</small></span><Icon name="chev" size={15} /></button><button onClick={() => { resetFilters(); workFilter.value = 'pinned'; }}><span class="pulse-icon"><Icon name="pin" size={19} /></span><span><b>{visible.filter((r) => taskMeta.value[r.id]?.pinned).length}</b><small>Pinned tasks</small></span><Icon name="chev" size={15} /></button></div>
       {!all.length ? <div class="quick-starts"><span>Start with an idea</span>{templates.map((t) => <button key={t.name} onClick={() => seedTask(t.prompt)}><Icon name={t.icon} size={16} />{t.name}<Icon name="arrow-up-right" size={13} /></button>)}</div> : null}
       <ProjectDashboard selected={project} choose={(folder) => { setProject(folder); save("gb.proj", folder); }} />
       <div class="work-heading"><div><h2>{workFilter.value === 'archived' ? 'Hidden tasks' : workFilter.value === 'all' ? 'Your work' : workFilter.value === 'live' ? 'Live activity' : workFilter.value === 'pinned' ? 'Pinned work' : 'Needs your attention'}</h2><p>{workFilter.value === 'pinned' ? 'Keep the tasks you want to come back to within reach.' : workFilter.value === 'waiting' ? 'Tasks with a recorded request for input. Idle sessions are not included.' : 'Pick up where you left off.'}</p></div><div class="work-view-options"><select class="select" aria-label="Sort tasks" value={sort} onChange={(e) => { setSort(e.currentTarget.value); save('gb.sort', e.currentTarget.value); }}><option value="recent">Latest first</option><option value="oldest">Oldest first</option><option value="name">By name</option></select><span class="display-toggle" role="group" aria-label="Task layout"><button aria-label="Grid layout" aria-pressed={display === 'grid'} onClick={() => { setDisplay('grid'); save('gb.display', 'grid'); }}><Icon name="grid" size={16} /></button><button aria-label="List layout" aria-pressed={display === 'list'} onClick={() => { setDisplay('list'); save('gb.display', 'list'); }}><Icon name="list" size={17} /></button></span></div></div>

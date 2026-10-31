@@ -1,31 +1,30 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect } from 'preact/hooks';
 import { runs, route, go, settingsOpen, settingsSection, connected, loadError } from '../state';
-import { workFilter, sidebarOpen } from '../navigation';
+import { workFilter, sidebarOpen, resetNavigationFilters } from '../navigation';
 import { Icon, Logo, SourceIcon } from '../icons';
 import { newAgentOpen } from './TaskDialog';
 import { oneLine } from '../format';
 import { paletteOpen, taskMeta, taskTitle } from '../workspace-tools';
-import { transcriptSearchOpen } from './TranscriptSearch';
 import { Dialog } from './Dialog';
 
 export function Shell({ children }: { children: ComponentChildren }) {
   const list = runs.value;
   const r = route.value;
   useEffect(() => { sidebarOpen.value = false; }, [r.page === 'run' ? r.id : 'home']);
-  const live = list.filter((x) => x.live).length;
-  const waiting = list.filter((x) => x.live && ['waiting', 'held', 'permission'].includes(x.liveState || '')).length;
-  const navigate = (f: 'all' | 'live' | 'waiting' | 'pinned' | 'archived') => { workFilter.value = f; go({ page: 'home' }); sidebarOpen.value = false; };
+  const visible = list.filter((x) => !taskMeta.value[x.id]?.archived);
+  const live = visible.filter((x) => x.live).length;
+  const waiting = visible.filter((x) => x.live && ['waiting', 'held', 'permission'].includes(x.liveState || '')).length;
+  const navigate = (f: 'all' | 'live' | 'waiting' | 'pinned' | 'archived') => { resetNavigationFilters(); workFilter.value = f; go({ page: 'home' }); sidebarOpen.value = false; };
   const contents = <>
     <button class="workspace-brand" onClick={() => navigate('all')} aria-label="Glassbox home"><Logo /><span>glassbox<span class="brand-dot">.</span></span></button>
     <button class="create-work" onClick={() => { sidebarOpen.value = false; newAgentOpen.value = true; }}><Icon name="plus" size={17} /><span>New task</span><kbd>N</kbd></button>
-    <button class="sidebar-search" aria-label="Open command palette" title="Find work (Ctrl+K)" onClick={() => { sidebarOpen.value = false; paletteOpen.value = true; }}><Icon name="lens" size={16} /><span>Find tasks</span><kbd>Ctrl K</kbd></button>
-    <button class="sidebar-search" onClick={() => { sidebarOpen.value = false; transcriptSearchOpen.value = true; }}><Icon name="search" size={16} /><span>Search content</span></button>
+    <button class="sidebar-search" aria-label="Open command palette" title="Search tasks and content (Ctrl+K)" onClick={() => { sidebarOpen.value = false; paletteOpen.value = true; }}><Icon name="lens" size={16} /><span>Search</span><kbd>Ctrl K</kbd></button>
     <nav class="primary-nav" aria-label="Workspace">
-      <button class={r.page === 'home' && workFilter.value === 'all' ? 'active' : ''} onClick={() => navigate('all')} title="All work"><Icon name="grid" /><span>All work</span><small>{list.length}</small></button>
+      <button class={r.page === 'home' && workFilter.value === 'all' ? 'active' : ''} onClick={() => navigate('all')} title="All work"><Icon name="grid" /><span>All work</span><small>{visible.length}</small></button>
       <button class={r.page === 'home' && workFilter.value === 'live' ? 'active' : ''} onClick={() => navigate('live')} title="Live activity"><Icon name="activity" /><span>Live activity</span>{live ? <small>{live}</small> : null}</button>
       <button class={r.page === 'home' && workFilter.value === 'waiting' ? 'active' : ''} onClick={() => navigate('waiting')} title="Needs you"><Icon name="ask-you" /><span>Needs you</span>{waiting ? <small class="attention-count">{waiting}</small> : null}</button>
-      <button class={r.page === 'home' && workFilter.value === 'pinned' ? 'active' : ''} onClick={() => navigate('pinned')} title="Pinned work"><Icon name="pin" /><span>Pinned work</span><small>{list.filter((x) => taskMeta.value[x.id]?.pinned).length}</small></button>
+      <button class={r.page === 'home' && workFilter.value === 'pinned' ? 'active' : ''} onClick={() => navigate('pinned')} title="Pinned work"><Icon name="pin" /><span>Pinned work</span><small>{visible.filter((x) => taskMeta.value[x.id]?.pinned).length}</small></button>
       <button class={r.page === "home" && workFilter.value === "archived" ? "active" : ""} onClick={() => navigate("archived")}><Icon name="folder" /><span>Hidden tasks</span></button>
     </nav>
     <div class="sidebar-history"><span class="nav-caption">Recent work</span>

@@ -52,3 +52,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .result-item { min-width:0; } .result-item .result-card { width:100%; } .deliverable-toggle { margin:8px 0 12px; font-size:.8rem; }
 .task-requirements { margin:8px 0; } .task-requirements summary { cursor:pointer; padding:8px 0; font-size:.85rem; } .task-requirements label { margin-top:12px; }
 @media(max-width:600px) { .transcript-dialog select { max-width:100%; width:100%; } .project-grid { grid-template-columns:1fr; } .filter-extras { flex-wrap:wrap; } }
+/* Compact the dashboard so tasks remain visible above the fold. */
+.dashboard-welcome { padding-top:0; margin-bottom:12px; }
+.dashboard-welcome h1 { font-size:1.65rem; margin:0; }
+.home-content { padding-top:18px; }
+.workspace-pulse { margin-bottom:12px; }
+.workspace-pulse > button { min-height:54px; padding:8px 14px; }
+.project-dashboard { margin:8px 0 12px; }
+.project-grid { max-height:180px; overflow:auto; }
+.work-heading { margin-top:6px; }
+.filter-extras { margin:6px 0 12px; }
+.task-next-actions { justify-content:flex-start; flex-wrap:wrap; padding:12px 14px; background:var(--panel); border:1px solid var(--line); border-radius:9px; }
+.task-next-actions > span { margin-right:auto; color:var(--text); font-weight:600; }
+@media(max-width:600px) { .task-next-actions > span { width:100%; } .project-grid { max-height:220px; } }
+.transcript-hits .transcript-excerpt { display:block; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.85rem; line-height:1.6; color:var(--text-2); }
+.transcript-hits mark { background:var(--accent-soft); color:var(--text); font-weight:700; border-radius:2px; padding:0 1px; }
+@media(forced-colors:active) { .transcript-hits mark { background:Highlight; color:HighlightText; } }

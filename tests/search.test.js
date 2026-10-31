@@ -13,11 +13,28 @@ test('Transcript search finds content beyond lite truncation and paginates witho
   params.set('cursor', second.cursor); const third = await searchRecords(core, params); assert.equal(third.results.length, 2); assert.equal(third.cursor, null);
   const ids = [...first.results, ...second.results, ...third.results].map((x) => x.step); assert.equal(new Set(ids).size, 49);
 });
-test('Transcript search scopes folders, rejects stale cursors, and does not return credential matches', async () => {
+test('Transcript search scopes folders, tolerates unrelated updates, and does not return credential matches', async () => {
   const core = fake(); const params = new URLSearchParams({ q: 'outputneedle', project: 'B' }); const result = await searchRecords(core, params); assert.equal(result.results.length, 3);
-  params.set('cursor', result.cursor); core.list()[1].updatedAt = 2; await assert.rejects(searchRecords(core, params), /library changed/);
+  params.set('cursor', result.cursor); core.list()[1].updatedAt = 2; const next = await searchRecords(core, params); assert.equal(next.results.length, 1);
   const secret = 'sk-proj-' + 'a'.repeat(40); const secretCore = { list: () => [{id:'secret'}], open: () => ({ snapshot: () => ({run:{limits:[]},steps:[{id:'s',text:secret}]}) }), close() {} };
   assert.equal((await searchRecords(secretCore, new URLSearchParams({q: secret}))).results.length, 0);
   await assert.rejects(searchRecords(core, new URLSearchParams({ q: 'a' })), /two characters/);
   await assert.rejects(searchRecords(core, new URLSearchParams({ q: 'ok', cursor: '-1:0' })), /Invalid search/);
+});
+test('Search runs in an isolated process and cancellation stops that process', async () => {
+  const path = require('node:path'); const { EventEmitter } = require('node:events');
+  const { Core } = require('../src/core'); const { RunsApi } = require('../src/runs-api'); const { tempCopy } = require('./helpers');
+  const dir = tempCopy('gb-search-worker');
+  const core = new Core({ claudeHome: path.join(dir, 'claude'), codexHome: path.join(dir, 'codex'), appRoots: [], cacheFile: null });
+  try {
+    core.scan(); const api = new RunsApi({}, { core }); const before = core.open_.size;
+    const first = JSON.parse(await api.search(new URL('http://localhost/api/search?q=badge')));
+    assert(first.results.length); assert(first.session); assert.equal(core.open_.size, before);
+    if (first.cursor) {
+      const next = JSON.parse(await api.search(new URL(`http://localhost/api/search?q=badge&cursor=${encodeURIComponent(first.cursor)}&session=${first.session}`)));
+      assert(Array.isArray(next.results));
+    }
+    const response = new EventEmitter(); const pending = api.search(new URL('http://localhost/api/search?q=badge'), { res: response });
+    response.emit('close'); await assert.rejects(pending, /cancelled/);
+  } finally { core.stop(); }
 });

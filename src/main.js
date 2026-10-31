@@ -262,7 +262,7 @@ class App {
     const sid = body.sid || url.searchParams.get('id');
 
     if (get && p === '/api/stream') return this.stream(req, url) || null;
-    if (get) { const j = await this.runs.get(p, url); if (j !== undefined) return { __json: j }; }
+    if (get) { const j = await this.runs.get(p, url, req); if (j !== undefined) return { __json: j }; }
     if (get && p === '/api/settings') return this.settingsPayload();
     if (get && p === '/api/steer') return { control: this.control.publicCtl(sid), live: this.control.liveFor(sid), launch: this.agents.publicLaunch(sid), liveControl: this.control.isInstalled(), codexControl: !!this.control.codexInstalled() };
     if (get && p === '/api/state') {
@@ -277,6 +277,7 @@ class App {
     }
     if (get && p === '/api/accounts') return this.accounts.status(url.searchParams.get('force') === '1');
     if (get && p === '/api/folders') return this.folders(url.searchParams.get('q') || '');
+    if (get && p === '/api/folders/browse') return require('./folder-picker').listFolders(url.searchParams.get('path') || '');
 
     if (req.method !== 'POST') return undefined;
     switch (p) {
@@ -377,18 +378,7 @@ class App {
 
   async pickFolder() {
     const { runTool, findExe } = require('./util');
-    if (IS_WIN) {
-      const ps = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Choose the project folder for the agent'; $f.ShowNewFolderButton = $true; $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }; if ($f.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($f.SelectedPath) }";
-      const r = await runTool('powershell.exe', ['-NoProfile', '-STA', '-Command', ps], { timeout: 10 * 60 * 1000 });
-      return { path: r.stdout.trim() || null };
-    }
-    if (IS_MAC) {
-      const r = await runTool('osascript', ['-e', 'POSIX path of (choose folder with prompt "Choose the project folder for the agent")'], { timeout: 10 * 60 * 1000 });
-      return { path: r.stdout.trim().replace(/\/$/, '') || null };
-    }
-    const z = findExe('zenity');
-    if (z) { const r = await runTool(z, ['--file-selection', '--directory'], { timeout: 10 * 60 * 1000 }); return { path: r.stdout.trim() || null }; }
-    return { path: null, unsupported: true };
+    return require('./folder-picker').pickFolder({ runTool, findExe });
   }
 
   stream(req) {

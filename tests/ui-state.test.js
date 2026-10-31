@@ -16,6 +16,21 @@ test('Failed draft storage keeps the current text in memory and reports the limi
   assert.equal(store.readDraft('draft'), 'Do not lose this');
   assert.match(store.draftError.value, /only in this window/);
 });
+test('A new seeded task starts with safe independent settings while a complete old draft can be restored', () => {
+  const store = load('drafts.ts', { localStorage: { getItem() { return ''; } }, sessionStorage: { getItem() { return ''; } } });
+  const old = store.normalizeTaskDraft({ agent: 'claude', cwd: 'C:/old', prompt: 'Old task', outcome: 'Old result', constraints: 'Old restrictions', mode: 'full' });
+  const fresh = store.seededTaskDraft('New task', 'C:/new');
+  assert.equal(fresh.mode, 'ask'); assert.equal(fresh.agent, 'codex'); assert.equal(fresh.outcome, ''); assert.equal(fresh.constraints, '');
+  assert.equal(old.prompt, 'Old task'); assert.equal(old.mode, 'full'); assert.equal(old.outcome, 'Old result'); assert.equal(old.constraints, 'Old restrictions');
+});
+test('Unsaved note recovery survives leaving a task and distinguishes the saved base', () => {
+  const store = load('drafts.ts', { localStorage: { getItem() { return ''; } }, sessionStorage: { getItem() { return ''; } } });
+  store.keepPendingNote('task', { text: 'Unsaved local edit', base: 'Original saved note' });
+  const recovered = store.pendingNote('task');
+  assert.equal(recovered.text, 'Unsaved local edit'); assert.equal(recovered.base, 'Original saved note');
+  assert.notEqual(recovered.base, 'New imported note');
+  store.clearPendingNote('task'); assert.equal(store.pendingNote('task'), undefined);
+});
 test('Research attribution distinguishes pages on the same website', () => {
   const { researchUrl } = load('research-url.ts', { URL });
   assert.notEqual(researchUrl('https://example.com/a'), researchUrl('https://example.com/b'));

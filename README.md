@@ -2,14 +2,14 @@
 
 A local Windows workspace for following Claude Code, Codex, and saved Claude app activity. Start supported agent tasks, inspect recorded evidence, review file versions, and keep related work organized.
 
-## Current workspace: 0.4.0
+## Current workspace: 0.5.0
 
 - Overview, Activity, and Results are the main task views. Research, plans, and model calls are under Details.
 - Start a task with an existing official agent account. New task checks readiness and supports optional acceptance criteria and constraints.
 - Project dashboards group tasks by their actual working folder. Pin, rename, hide, and restore tasks; save useful filters.
-- Ctrl+K finds tasks and commands. Search content searches parsed local transcripts, including recorded inputs and outputs, and opens the matching evidence.
+- Ctrl+K finds tasks and commands. The unified search can search parsed local transcripts, including recorded inputs and outputs, and opens the matching evidence.
 - Mark files as deliverables, review recorded versions, download a selected version, or export a session report. Selecting a deliverable does not certify that it was tested.
-- Local notes, pins, names, hidden state, and deliverable selections can be exported and imported as a workspace backup. Session reports exclude private notes. Saved filters currently stay in the browser profile.
+- Local notes, pins, names, hidden state, and deliverable selections can be exported and imported as a workspace backup. Session reports exclude private notes. Workspace backups also include saved filters and appearance settings.
 - Pause, approvals, messages, and stop depend on the source and available live control. Agent permissions and plan limits still apply.
 
 ## Develop and build

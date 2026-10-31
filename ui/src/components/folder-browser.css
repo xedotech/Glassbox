@@ -1,0 +1,9 @@
+.folder-browser { border:1px solid var(--line); background:var(--raised); border-radius:9px; padding:12px; display:grid; gap:10px; }
+.folder-browser-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.folder-browser-path { display:flex; gap:8px; min-width:0; }
+.folder-browser-path input { min-width:0; flex:1; }
+.folder-browser-list { max-height:180px; overflow:auto; display:grid; gap:2px; background:var(--panel); border:1px solid var(--line); border-radius:7px; }
+.folder-browser-list button { padding:9px 12px; text-align:left; overflow-wrap:anywhere; }
+.folder-browser-list button:hover, .folder-browser-list button:focus-visible { background:var(--hover); }
+.folder-browser-list p, .folder-browser > p { margin:8px; font-size:.82rem; }
+.folder-browser > .btn { justify-self:start; }

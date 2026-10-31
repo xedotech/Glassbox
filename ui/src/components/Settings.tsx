@@ -74,7 +74,7 @@ export function Settings() {
   const [tab, setTab] = useState<'appearance' | 'connections' | 'controls'>(settingsSection.value);
   return (
     <Dialog label="Settings" class="settings-dialog" close={() => { settingsOpen.value = false; }}>
-        <div class="dialog-heading"><div><h2>Make yourself at home.</h2><p class="dialog-intro">Glassbox 0.4.0 · Workspace refinement</p></div><button class="icon-btn" aria-label="Close settings" onClick={() => { settingsOpen.value = false; }}><Icon name="close" /></button></div>
+        <div class="dialog-heading"><div><h2>Make yourself at home.</h2><p class="dialog-intro">Glassbox 0.5.0 · Workspace refinement</p></div><button class="icon-btn" aria-label="Close settings" onClick={() => { settingsOpen.value = false; }}><Icon name="close" /></button></div>
         <nav class="settings-tabs" aria-label="Settings sections">{(['appearance', 'connections', 'controls'] as const).map((t) => <button key={t} class={t === tab ? 'active' : ''} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}>{t === 'appearance' ? 'Appearance' : t === 'connections' ? 'Connections' : 'Controls'}</button>)}</nav>
         <div class="settings-content">
         {tab === 'connections' ? <Connections /> : tab === 'controls' ? <LiveControl /> : <>

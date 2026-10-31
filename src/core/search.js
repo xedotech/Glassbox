@@ -3,14 +3,14 @@ const { maskText } = require('./mask');
 
 // Search complete parsed entries, before the UI's lite payload truncation.
 // Each page has a bounded run budget and resumes within a task when needed.
-async function searchRecords(core, params) {
+async function searchRecords(core, params, options = {}) {
   const query = String(params.get('q') || '').trim().slice(0, 200).toLowerCase();
   if (query.length < 2) throw Object.assign(new Error('Enter at least two characters.'), { userFacing: true });
   const cursor = String(params.get('cursor') || '0:0');
   if (!/^\d{1,8}:\d{1,8}(?::[a-f0-9]{12})?$/.test(cursor)) throw Object.assign(new Error('Invalid search position. Start a new search.'), { userFacing: true });
   let [runIndex, stepIndex] = cursor.split(':').map(Number);
-  const list = core.list().filter((r) => !params.get('project') || r.cwd === params.get('project'));
-  const signature = require('node:crypto').createHash('sha256').update(query + '\n' + list.map((r) => `${r.id}:${r.updatedAt}`).join('\n')).digest('hex').slice(0, 12);
+  const list = (options.list || core.list()).filter((r) => !params.get('project') || r.cwd === params.get('project'));
+  const signature = require('node:crypto').createHash('sha256').update(query + '\n' + list.map((r) => r.id).join('\n')).digest('hex').slice(0, 12);
   if (cursor.split(':')[2] && cursor.split(':')[2] !== signature) throw Object.assign(new Error('The task library changed during search. Start a new search for consistent results.'), { userFacing: true });
   const results = []; let scanned = 0; const limitations = new Set();
   while (runIndex < list.length && scanned < 3 && results.length < 40) {
@@ -29,6 +29,6 @@ async function searchRecords(core, params) {
     core.close(summary.id); scanned++;
     await new Promise((resolve) => setImmediate(resolve));
   }
-  return { results, cursor: runIndex < list.length ? `${runIndex}:${stepIndex}:${signature}` : null, scanned: runIndex, total: list.length, limitations: [...limitations], scope: 'Parsed local transcripts, including full recorded input and output. Missing or source-limited records cannot be searched.' };
+  return { results, cursor: runIndex < list.length ? `${runIndex}:${stepIndex}:${signature}` : null, scanned: runIndex, total: list.length, limitations: [...limitations], scope: 'Searching task identities captured at search start; live records may change between pages. Missing or source-limited records cannot be searched.' };
 }
 module.exports = { searchRecords };

@@ -1,6 +1,7 @@
 // The other ways to look at a run, beside the story: research (searches → pages → what was
 // kept), calls & context (every model call, what it was sent, how long it took), and
 // direction (the plan over time and what came before each change).
+import { researchUrl } from '../research-url';
 import { signal } from '@preact/signals';
 import { pick, selected, rev, settings, settingsOpen } from '../state';
 import type { RunData } from '../state';
@@ -35,6 +36,7 @@ export function Research({ c }: { c: RunData }) {
   const searches = web.filter((s) => s.meta.research && (s.meta.research.query || s.meta.research.queries) && !s.meta.research.url);
   const reads = web.filter((s) => s.meta.research && s.meta.research.url);
   const usedRead = new Set<string>();
+  const readsByUrl = new Map(reads.filter((x) => researchUrl(x.meta.research!.url)).map((x) => [researchUrl(x.meta.research!.url), x]));
   if (!web.length) return <div class="view-empty"><p>No web research in this run.</p><p class="muted">When an agent searches the web or reads a page, it shows up here: what it searched for, which pages came back, and what it took from each.</p></div>;
   return (
     <div class="view-scroll"><div class="view-inner">
@@ -49,7 +51,7 @@ export function Research({ c }: { c: RunData }) {
             {pages.length ? (
               <ul class="rs-pages">
                 {pages.slice(0, 12).map((p) => {
-                  const opened = reads.find((x) => x.meta.research!.url && p.url && (x.meta.research!.url === p.url || host(x.meta.research!.url) === host(p.url)));
+                  const opened = readsByUrl.get(researchUrl(p.url));
                   if (opened) usedRead.add(opened.id);
                   return (
                     <li class={opened ? 'opened' : ''}>
@@ -98,7 +100,7 @@ export function Calls({ c }: { c: RunData }) {
   if (!calls.length) return <div class="view-empty"><p>No model calls recorded in this run.</p></div>;
   const measured = calls.filter((s) => s.meta.timing === 'measured').length;
   const size = (s: Step) => { const t = s.meta.tokens; return t ? (t.input || 0) + (t.cacheRead || 0) + (t.cacheWrite || 0) : 0; };
-  const max = Math.max(1, ...calls.map(size));
+  const max = calls.reduce((n, s) => Math.max(n, size(s)), 1);
   const sel = calls.find((s) => s.id === selected.value) || calls[calls.length - 1];
   const totalCost = calls.reduce((n, s) => n + ((s.meta as any).costUsd || 0), 0);
   return (
@@ -145,20 +147,22 @@ export function Direction({ c }: { c: RunData }) {
   const plans = c.steps.filter((s) => s.sub === 'plan');
   const turns = c.steps.filter((s) => s.kind === 'you' && !s.meta.whileWorking);
   if (!plans.length) return <div class="view-empty"><p>No written plan in this run.</p><p class="muted">When an agent keeps a to-do list or proposes a plan, every change to it shows up here with what came before it: your messages, failed or blocked steps, research.</p></div>;
-  let prev: PlanItem[] | null = null;
-  let prevT = 0;
+  const previousPlans = new Map<string, PlanItem[]>();
+  const previousTimes = new Map<string, number>();
+  const relevant = new Map<string, Step[]>();
+  for (const s of c.steps) { if (s.kind === 'you' || s.status === 'failed' || s.status === 'blocked' || s.sub === 'web' || s.kind === 'compaction') { const list = relevant.get(s.agent) || []; list.push(s); relevant.set(s.agent, list); } }
   return (
     <div class="view-scroll"><div class="view-inner">
       <p class="muted small">{plural(plans.length, 'plan change')} across {plural(turns.length, 'request')}.</p>
       {plans.map((p) => {
         const items = planOf(p);
-        const before = c.steps.filter((s) => s.t && p.t && s.t > prevT && s.t < p.t && s.agent === p.agent
+        const before = (relevant.get(p.agent) || []).filter((s) => s.t && p.t && s.t > (previousTimes.get(p.agent) || 0) && s.t < p.t && s.agent === p.agent
           && s.kind !== 'hook' && ((s.kind === 'you') || s.status === 'failed' || s.status === 'blocked' || s.sub === 'web' || s.kind === 'compaction'));
-        const old = prev;
+        const old = previousPlans.get(p.agent) || null;
         const added = items && old ? items.filter((i) => !old.some((o) => o.text === i.text)) : [];
         const dropped = items && old ? old.filter((o) => !items.some((i) => i.text === o.text)) : [];
         const done = items && old ? items.filter((i) => (i.status === 'completed' || i.status === 'done') && old.some((o) => o.text === i.text && o.status !== i.status)) : [];
-        prev = items || prev; prevT = p.t || prevT;
+        if (items) previousPlans.set(p.agent, items); previousTimes.set(p.agent, p.t || previousTimes.get(p.agent) || 0);
         const a = c.agents.get(p.agent);
         return (
           <div class={`dir-entry ${selected.value === p.id ? 'on' : ''}`}>

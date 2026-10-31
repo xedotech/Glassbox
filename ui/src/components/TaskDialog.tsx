@@ -3,13 +3,15 @@ import { signal } from '@preact/signals';
 import { get, post } from '../api';
 import { go, settingsOpen, settingsSection } from '../state';
 import { Icon } from '../icons';
+import { AgentReadiness } from './AgentReadiness';
 import { Dialog } from './Dialog';
+import { draftError, readDraft, writeDraft } from '../drafts';
 import { templates } from '../workspace-tools';
 
 export const newAgentOpen = signal(false);
 const DRAFT = 'gb.newagent';
-function loadDraft() { try { return JSON.parse(localStorage.getItem(DRAFT) || sessionStorage.getItem(DRAFT) || '{}'); } catch { return {}; } }
-function saveDraft(draft: unknown) { try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch {} }
+function loadDraft() { try { return JSON.parse(readDraft(DRAFT) || '{}'); } catch { return {}; } }
+function saveDraft(draft: unknown) { writeDraft(DRAFT, JSON.stringify(draft)); }
 export function seedTask(prompt: string, cwd?: string) { const old = loadDraft(); saveDraft({ ...old, prompt, ...(cwd ? { cwd } : {}), previousPrompt: old.prompt && old.prompt !== prompt ? old.prompt : old.previousPrompt }); newAgentOpen.value = true; }
 
 export function NewAgent() {
@@ -19,6 +21,7 @@ export function NewAgent() {
   const [prompt, setPrompt] = useState<string>(d.prompt || '');
   const [previousPrompt, setPreviousPrompt] = useState<string>(d.previousPrompt || '');
   const [mode, setMode] = useState<string>(['ask', 'edits', 'full'].includes(d.mode) ? d.mode : 'ask');
+  const [ready, setReady] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -29,11 +32,11 @@ export function NewAgent() {
   useEffect(() => { saveDraft({ agent, cwd, prompt, mode, previousPrompt }); }, [agent, cwd, prompt, mode, previousPrompt]);
   const close = () => { if (!inFlight.current) newAgentOpen.value = false; };
   const start = async () => {
-    if (inFlight.current || !cwd.trim() || !prompt.trim()) return;
+    if (!ready || inFlight.current || !cwd.trim() || !prompt.trim()) return;
     inFlight.current = true; setBusy(true); setErr(null);
     try {
       const r = await post<{ sessionId: string }>('/api/launch', { agent, cwd: cwd.trim(), prompt: prompt.trim(), mode });
-      try { localStorage.removeItem(DRAFT); sessionStorage.removeItem(DRAFT); } catch {}
+      writeDraft(DRAFT, '');
       newAgentOpen.value = false;
       go({ page: 'run', id: r.sessionId });
     } catch (e) { setErr((e as Error).message); } finally { inFlight.current = false; setBusy(false); }
@@ -45,13 +48,13 @@ export function NewAgent() {
     <form onSubmit={(e) => { e.preventDefault(); start(); }}>
       {!prompt.trim() ? <div class="dialog-templates" aria-label="Task templates">{templates.map((t) => <button key={t.name} type="button" onClick={() => setPrompt(t.prompt)}><Icon name={t.icon} size={14} />{t.name}</button>)}</div> : null}
       {previousPrompt ? <button type="button" class="restore-draft" onClick={() => { setPrompt(previousPrompt); setPreviousPrompt(''); }}>A previous draft is saved. Restore it<Icon name="back" size={14} /></button> : null}
-      <label class="task-field"><span>Your task</span><textarea autoFocus required disabled={busy} rows={4} value={prompt} placeholder="Describe what you want to make, fix, or understand…" onInput={(e) => setPrompt(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (cwd.trim()) start(); else e.currentTarget.form?.reportValidity(); } }} /><small>Enter to start · Shift + Enter for a new line</small></label>
+      <label class="task-field"><span>Your task</span><textarea autoFocus required disabled={busy} rows={4} value={prompt} placeholder="Describe what you want to make, fix, or understand…" onInput={(e) => setPrompt(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); if (cwd.trim()) start(); else e.currentTarget.form?.reportValidity(); } }} /><small>Ctrl + Enter to start · Enter for a new line</small></label>
       <div class="task-provider" role="group" aria-label="Choose an agent"><button type="button" disabled={busy} aria-pressed={agent === 'codex'} class={agent === 'codex' ? 'on' : ''} onClick={() => setAgent('codex')}><span class="provider-mark">C</span><span><b>Codex</b><small>Your ChatGPT account</small></span><span class="provider-radio" /></button><button type="button" disabled={busy} aria-pressed={agent === 'claude'} class={agent === 'claude' ? 'on' : ''} onClick={() => setAgent('claude')}><span class="provider-mark claude-mark">✳</span><span><b>Claude Code</b><small>Your Claude account</small></span><span class="provider-radio" /></button></div>
-      <label class="task-field"><span>Project folder</span><span class="folder-pick"><input required disabled={busy} class="text-in" list="gb-recent" value={cwd} placeholder="Choose a folder for this task" onInput={(e) => setCwd(e.currentTarget.value)} /><datalist id="gb-recent">{recent.map((x) => <option key={x} value={x} />)}</datalist><button type="button" class="btn" disabled={busy || browsing} onClick={browse}><Icon name="folder" size={16} />{browsing ? 'Opening…' : 'Browse'}</button></span></label>
+      <AgentReadiness agent={agent} onReady={setReady} onConnections={() => { close(); settingsSection.value = "connections"; settingsOpen.value = true; }} /><label class="task-field"><span>Project folder</span><span class="folder-pick"><input required disabled={busy} class="text-in" list="gb-recent" value={cwd} placeholder="Choose a folder for this task" onInput={(e) => setCwd(e.currentTarget.value)} /><datalist id="gb-recent">{recent.map((x) => <option key={x} value={x} />)}</datalist><button type="button" class="btn" disabled={busy || browsing} onClick={browse}><Icon name="folder" size={16} />{browsing ? 'Opening…' : 'Browse'}</button></span></label>
       <button type="button" class="advanced-toggle" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><Icon name={advanced ? 'chevDown' : 'chev'} size={14} />Permissions<span>{mode === 'ask' ? 'Ask before changes' : mode === 'edits' ? 'Edit project folder' : 'Full access'}</span></button>
       {advanced ? <label class="task-field permission-field"><span>What may this agent do?</span><select disabled={busy} class="select" value={mode} onChange={(e) => setMode(e.currentTarget.value)}><option value="ask">Read only · ask before commands or edits</option><option value="edits">Edit this project folder · ask for anything more</option><option value="full">Full access · no sandbox or approval prompts</option></select><small>{mode === 'full' ? 'Full access lets the agent run commands and change files without asking.' : 'You can review and approve actions from the task page.'}</small></label> : null}
-      {err ? <div class="form-error" role="alert"><Icon name="warn" size={17} /><span>{err} Your task draft is saved.</span></div> : null}
-      <div class="task-dialog-footer"><span>Uses your {agent === 'codex' ? 'ChatGPT' : 'Claude'} plan.</span><button type="submit" class="btn primary" disabled={busy || browsing || !cwd.trim() || !prompt.trim()}>{busy ? 'Starting…' : 'Start task'}<Icon name="arrow-right" size={16} /></button></div>
+      {err ? <div class="form-error" role="alert"><Icon name="warn" size={17} /><span>{err} Your task text is still available here.</span></div> : null}
+      {draftError.value ? <p class="notice bad" role="alert">{draftError.value}</p> : null}<div class="task-dialog-footer"><span>Uses your {agent === 'codex' ? 'ChatGPT' : 'Claude'} plan.</span><button type="submit" class="btn primary" disabled={!ready || busy || browsing || !cwd.trim() || !prompt.trim()}>{busy ? 'Starting…' : 'Start task'}<Icon name="arrow-right" size={16} /></button></div>
     </form>
     <button class="connection-help" disabled={busy} onClick={() => { close(); settingsSection.value = 'connections'; settingsOpen.value = true; }}>Manage accounts and connections<Icon name="chev" size={13} /></button>
   </Dialog>;

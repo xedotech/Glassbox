@@ -5,6 +5,7 @@ import './theme.css';
 import './app.css';
 import './workspace.css';
 import './refinements.css';
+import './release.css';
 import { App } from './components/App';
 
 render(<App />, document.getElementById('app')!);

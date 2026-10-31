@@ -1,6 +1,7 @@
 import { useEffect } from 'preact/hooks';
 import { effect } from '@preact/signals';
 import { settings, route, runs, connected, loadRuns, openRun, applyDelta, prefs, loadPrefs, current, go, selected, inspectorOpen, timelineFolded, playing, settingsOpen, backToLive, pick, readingBack, artifactOpen } from '../state';
+import { notifyAttention } from '../notifications';
 import { stream } from '../api';
 import { Home } from './WorkHome';
 import { stepNeighbour } from './RunView';
@@ -66,7 +67,7 @@ export function App() {
     loadRuns();
     window.addEventListener('keydown', onKey);
     const stop = stream({
-      runs: (d) => { runs.value = d.runs; },
+      runs: (d) => { notifyAttention(d.runs); runs.value = d.runs; },
       delta: (d) => applyDelta(d.id, d.d),
       settings: (d) => { if (d && d.ui) prefs.value = { ...prefs.value, ...d.ui }; if (d) { settings.value = { ...(settings.value || {}), ...d } as any; onSettings(d); } },
       control: onControl,
@@ -74,7 +75,7 @@ export function App() {
       launch: onLaunch,
     }, (up) => {
       // After a reconnect, catch up on anything missed.
-      if (up && !connected.value) { loadRuns(); if (route.value.page === 'run') openRun(route.value.id); }
+      if (up && !connected.value) { loadRuns(); if (route.value.page === 'run') { openRun(route.value.id); loadSteer(route.value.id); } }
       connected.value = up;
     });
     return () => { stop(); window.removeEventListener('keydown', onKey); };
@@ -84,7 +85,7 @@ export function App() {
   useEffect(() => { if (r.page === 'run') { openRun(r.id); loadSteer(r.id); } else { current.value = null; steer.value = null; document.title = 'Glassbox'; } }, [r.page === 'run' ? r.id : '']);
 
   return (
-    <div class="app">
+    <div class="app"><a class="skip-link" href="#task-content" onClick={(e) => { e.preventDefault(); document.querySelector<HTMLElement>("main")?.focus(); }}>Skip to work</a>
       <Shell>{r.page === 'home' ? <Home /> : <Workspace />}</Shell>
       {settingsOpen.value ? <Settings /> : null}
       {newAgentOpen.value ? <NewAgent /> : null}

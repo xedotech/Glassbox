@@ -1,10 +1,10 @@
 import { signal } from '@preact/signals';
 import type { RunSummary } from './types';
 
-export interface TaskMeta { pinned?: boolean; name?: string; note?: string; }
+export interface TaskMeta { pinned?: boolean; name?: string; note?: string; archived?: boolean; }
 const KEY = 'gb.workspace.tasks.v1';
 function read(): Record<string, TaskMeta> {
-  try { const raw = JSON.parse(localStorage.getItem(KEY) || '{}'); if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}; return Object.fromEntries(Object.entries(raw).filter(([id, v]) => id.length <= 200 && v && typeof v === 'object').map(([id, value]) => { const v = value as TaskMeta; return [id, { pinned: v.pinned === true, name: typeof v.name === 'string' ? v.name.slice(0, 120) : '', note: typeof v.note === 'string' ? v.note.slice(0, 20000) : '' }]; })); } catch { return {}; }
+  try { const raw = JSON.parse(localStorage.getItem(KEY) || '{}'); if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}; return Object.fromEntries(Object.entries(raw).filter(([id, v]) => id.length <= 200 && v && typeof v === 'object').map(([id, value]) => { const v = value as TaskMeta; return [id, { pinned: v.pinned === true, archived: v.archived === true, name: typeof v.name === 'string' ? v.name.slice(0, 120) : '', note: typeof v.note === 'string' ? v.note.slice(0, 20000) : '' }]; })); } catch { return {}; }
 }
 export const taskMeta = signal<Record<string, TaskMeta>>(read());
 export const workspaceError = signal<string | null>(null);
@@ -15,6 +15,11 @@ export function updateTask(id: string, patch: Partial<TaskMeta>) {
 }
 window.addEventListener('storage', (e) => { if (e.key === KEY) taskMeta.value = read(); });
 export const togglePin = (id: string) => updateTask(id, { pinned: !taskMeta.value[id]?.pinned });
+export function importWorkspace(entries: Record<string, TaskMeta>) {
+  const next = { ...taskMeta.value, ...entries };
+  try { localStorage.setItem(KEY, JSON.stringify(next)); taskMeta.value = next; workspaceError.value = null; return true; }
+  catch { workspaceError.value = 'Couldn’t import the workspace. Storage may be full; your existing workspace is unchanged.'; return false; }
+}
 export function taskTitle(r: Pick<RunSummary, 'id' | 'title' | 'firstPrompt'>) { return taskMeta.value[r.id]?.name?.trim() || r.title || r.firstPrompt?.replace(/\s+/g, ' ').slice(0, 120) || 'Untitled task'; }
 export const paletteOpen = signal(false);
 export const templates = [

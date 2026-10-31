@@ -1,0 +1,39 @@
+/* The working document is the focal point; navigation stays compact. */
+.dashboard-welcome { padding-top: 8px; margin-bottom: 20px; }
+.dashboard-welcome h1 { font-size: clamp(1.6rem, 2.4vw, 2.15rem); letter-spacing: -.045em; }
+.dashboard-welcome p { margin-top: 8px; }
+.workspace-pulse { margin-bottom: 22px; }
+.workspace-pulse > button { min-height: 68px; padding: 14px 20px; }
+.home-content { padding-top: 28px; }
+.work-heading { margin-top: 12px; }
+.task-card { border-radius: 12px; box-shadow: 0 2px 7px #00000005; }
+.task-card h3 { font-size: 1rem; line-height: 1.5; }
+.task-card p, .task-card-bottom, .history-link, .primary-nav button { font-size: .85rem; }
+.task-card:hover { border-color: var(--accent); box-shadow: 0 5px 16px #0000000b; }
+.task-heading h1 { letter-spacing: -.025em; }
+.overview-lead { padding-bottom: 4px; }
+.brief-card { background: transparent; border: 0; border-left: 3px solid var(--line-3); border-radius: 0; padding: 8px 18px; }
+.answer-card { border-top: 3px solid var(--accent); }
+.answer-text { font-size: .97rem; line-height: 1.8; }
+.context-card { border-color: transparent; background: transparent; padding: 12px 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.card-label, .session-facts, .record-time, .review-hint, .task-age { font-size: .8rem; }
+.approval-detail { margin: 12px 0; }
+.approval-detail summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
+.approval-detail .held-detail { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; }
+.agent-readiness { border: 1px solid var(--line); padding: 12px; border-radius: 8px; font-size: .85rem; }
+.agent-readiness p { margin: 0 0 8px; }
+.agent-readiness button + button { margin-left: 16px; }
+.workspace-backup { padding-bottom: 22px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
+.workspace-backup p { font-size: .85rem; line-height: 1.6; color: var(--muted); margin: 8px 0 12px; }
+.workspace-backup .btn { margin-right: 10px; cursor: pointer; }
+.workspace-backup input[type=file] { width: 160px; font-size: .75rem; }
+.queued-messages { padding: 12px; border: 1px solid var(--line); border-radius: 8px; font-size: .85rem; }
+.queued-messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.evidence-action { margin: 6px 0; font-size: .78rem; }
+.item { cursor: default; }
+.skip-link { position: fixed; top: -100px; left: 16px; z-index: 1000; padding: 12px; background: var(--panel); border: 2px solid var(--accent); color: var(--text); }
+.skip-link:focus { top: 10px; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media(max-width: 760px) { .task-heading-actions { flex-wrap: wrap; } .task-heading-actions .btn { min-height: 40px; } .home-content { padding-top: 18px; } .task-card p { font-size: .9rem; } .workspace-pulse > button { padding: 12px; } }
+@media(forced-colors: active) { button, .task-card, .status-pill { border: 1px solid ButtonText; } .answer-card { border-top-color: Highlight; } }
+.task-capability { display:block; font-size:.75rem; color:var(--muted); margin:0 0 8px; } .result-info > small { display:block; font-size:.75rem; margin:5px 0; }

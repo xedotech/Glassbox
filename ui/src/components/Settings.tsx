@@ -5,6 +5,8 @@ import { post } from '../api';
 import { Icon } from '../icons';
 import type { Prefs } from '../types';
 import { Dialog } from './Dialog';
+import { WorkspaceHealth } from './WorkspaceHealth';
+import { WorkspaceBackup } from './WorkspaceBackup';
 import { Connections } from './Connections';
 
 function Seg<K extends keyof Prefs>({ k, label, options }: { k: K; label: string; options: [Prefs[K], string][] }) {
@@ -12,7 +14,7 @@ function Seg<K extends keyof Prefs>({ k, label, options }: { k: K; label: string
     <div class="set-row">
       <span class="set-label">{label}</span>
       <span class="seg" role="radiogroup" aria-label={label}>
-        {options.map(([v, text]) => <button role="radio" aria-checked={prefs.value[k] === v} class={prefs.value[k] === v ? 'on' : ''} onClick={() => setPref(k, v)}>{text}</button>)}
+        {options.map(([v, text]) => <button role="radio" aria-checked={prefs.value[k] === v} class={prefs.value[k] === v ? 'on' : ''} onKeyDown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); const i = options.findIndex(([x]) => x === v); setPref(k, options[(i + (e.key === "ArrowRight" ? 1 : -1) + options.length) % options.length][0]); (e.currentTarget.parentElement?.children[(i + (e.key === "ArrowRight" ? 1 : -1) + options.length) % options.length] as HTMLElement)?.focus(); } }} onClick={() => setPref(k, v)}>{text}</button>)}
       </span>
     </div>
   );
@@ -34,7 +36,7 @@ function LiveControl() {
   };
   const row = (agent: 'claude' | 'codex', label: string, on: boolean) => (
     <label class="switch-row">
-      <input type="checkbox" role="switch" checked={on} disabled={busy === agent} onChange={(e) => flip(agent, (e.target as HTMLInputElement).checked)} />
+      <input type="checkbox" role="switch" checked={on} disabled={busy !== null} onChange={(e) => flip(agent, (e.target as HTMLInputElement).checked)} />
       <span>{label}</span>
     </label>
   );
@@ -46,11 +48,11 @@ function LiveControl() {
       {row('codex', 'Codex', !!(s && (s as any).codexControl))}
       {s && (s as any).codexControl ? <p class="honest small">Codex asks you to trust new hooks once: run <span class="mono">codex</span>, type <span class="mono">/hooks</span>, and trust the Glassbox entries. Until then Codex skips them.</p> : null}
       <label class="switch-row">
-        <input type="checkbox" role="switch" checked={!!(s && (s as any).otel)} disabled={busy === 'otel'} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; setBusy('otel'); try { settings.value = { ...(await post<any>('/api/otel', { on: v })), previewKey: s?.previewKey } as any; } catch (er) { setErr((er as Error).message); } finally { setBusy(null); } }} />
+        <input type="checkbox" role="switch" checked={!!(s && (s as any).otel)} disabled={busy !== null} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; setBusy('otel'); try { settings.value = { ...(await post<any>('/api/otel', { on: v })), previewKey: s?.previewKey } as any; } catch (er) { setErr((er as Error).message); } finally { setBusy(null); } }} />
         <span>Model-call timing for Claude Code <span class="muted small">(how long each call took, its cost, what it was sent; new sessions)</span></span>
       </label>
       <label class="switch-row">
-        <input type="checkbox" role="switch" checked={!!(s && (s as any).codexTools)} disabled={busy === 'tools'} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; setBusy('tools'); try { settings.value = { ...(await post<any>('/api/codextools', { on: v })), previewKey: s?.previewKey } as any; } catch (er) { setErr((er as Error).message); } finally { setBusy(null); } }} />
+        <input type="checkbox" role="switch" checked={!!(s && (s as any).codexTools)} disabled={busy !== null} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; setBusy('tools'); try { settings.value = { ...(await post<any>('/api/codextools', { on: v })), previewKey: s?.previewKey } as any; } catch (er) { setErr((er as Error).message); } finally { setBusy(null); } }} />
         <span>Glassbox tools for Codex <span class="muted small">(lets Codex post a short “why” to the run; adds one block to config.toml and a skill, backed up first)</span></span>
       </label>
       <label class="switch-row">
@@ -72,11 +74,11 @@ export function Settings() {
   const [tab, setTab] = useState<'appearance' | 'connections' | 'controls'>(settingsSection.value);
   return (
     <Dialog label="Settings" class="settings-dialog" close={() => { settingsOpen.value = false; }}>
-        <div class="dialog-heading"><div><h2>Make yourself at home.</h2><p class="dialog-intro">Your workspace, your way.</p></div><button class="icon-btn" aria-label="Close settings" onClick={() => { settingsOpen.value = false; }}><Icon name="close" /></button></div>
+        <div class="dialog-heading"><div><h2>Make yourself at home.</h2><p class="dialog-intro">Glassbox 0.3.0 · Workspace refinement</p></div><button class="icon-btn" aria-label="Close settings" onClick={() => { settingsOpen.value = false; }}><Icon name="close" /></button></div>
         <nav class="settings-tabs" aria-label="Settings sections">{(['appearance', 'connections', 'controls'] as const).map((t) => <button key={t} class={t === tab ? 'active' : ''} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}>{t === 'appearance' ? 'Appearance' : t === 'connections' ? 'Connections' : 'Controls'}</button>)}</nav>
         <div class="settings-content">
         {tab === 'connections' ? <Connections /> : tab === 'controls' ? <LiveControl /> : <>
-        <div class="settings-section-heading"><h3>A little more you</h3><p>Change the look without changing how your agents work.</p></div>
+        <WorkspaceHealth /><WorkspaceBackup /><div class="settings-section-heading"><h3>A little more you</h3><p>Change the look without changing how your agents work.</p></div>
         <Seg k="theme" label="Theme" options={[['system', 'Match Windows'], ['dark', 'Dark'], ['light', 'Light']]} />
         <div class="set-row">
           <span class="set-label">Accent</span>
@@ -88,7 +90,7 @@ export function Settings() {
         <Seg k="density" label="Density" options={[['comfortable', 'Roomy'], ['compact', 'Compact']]} />
         <Seg k="motion" label="Motion" options={[['full', 'Full'], ['reduced', 'Reduced']]} />
         {prefError.value ? <p class="notice bad" role="alert">Couldn’t save that preference. {prefError.value}</p> : null}
-        <div class="keyboard-guide"><h3>A few useful shortcuts</h3><span><kbd>N</kbd> New task</span><span><kbd>/</kbd> Search this view</span><span><kbd>T</kbd> Timeline</span><span><kbd>]</kbd> Details</span><span><kbd>Esc</kbd> Close</span></div>
+        <div class="keyboard-guide"><h3>A few useful shortcuts</h3><span><kbd>Ctrl K</kbd> Find tasks</span><span><kbd>Ctrl Enter</kbd> Start task</span><span><kbd>N</kbd> New task</span><span><kbd>/</kbd> Search this view</span><span><kbd>T</kbd> Timeline</span><span><kbd>]</kbd> Details</span><span><kbd>Esc</kbd> Close</span></div>
         </>}
         </div>
     </Dialog>

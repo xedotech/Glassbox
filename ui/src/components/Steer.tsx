@@ -9,14 +9,15 @@ import { settingsOpen, settingsSection } from '../state';
 import type { RunData } from '../state';
 import { Icon } from '../icons';
 import { post } from '../api';
+import { draftError, readDraft, writeDraft } from '../drafts';
 import { dur, oneLine } from '../format';
 
 const KINDS: [string, string][] = [['run', 'Commands'], ['edit', 'File edits'], ['web', 'Web'], ['any', 'Every step']];
 
 // Drafts survive interruptions: kept per run until sent.
 const draftKey = (id: string) => `gb.draft.${id}`;
-const loadDraft = (id: string) => { try { return localStorage.getItem(draftKey(id)) || sessionStorage.getItem(draftKey(id)) || ''; } catch { return ''; } };
-const saveDraft = (id: string, v: string) => { try { if (v) localStorage.setItem(draftKey(id), v); else { localStorage.removeItem(draftKey(id)); sessionStorage.removeItem(draftKey(id)); } } catch { /* private mode */ } };
+const loadDraft = (id: string) => readDraft(draftKey(id));
+const saveDraft = (id: string, v: string) => writeDraft(draftKey(id), v);
 
 function detail(p: Pending) {
   const i = (p.input && typeof p.input === 'object' ? p.input : {}) as Record<string, any>;
@@ -38,9 +39,9 @@ function Card({ sid, p }: { sid: string; p: Pending }) {
       </div>
       <div class="held-title">{p.title}</div>
       {error ? <p class="notice bad" role="alert">{error}</p> : null}
-      {detail(p) && detail(p) !== p.title ? <pre class="code small held-detail">{oneLine(String(detail(p)), 400)}</pre> : null}
+      <details class="approval-detail"><summary>Review full action</summary><pre class="code small held-detail">{JSON.stringify(p.input, null, 2) || String(detail(p))}</pre></details>
       <div class="held-actions">
-        <input class="note-in" disabled={busy} value={note} placeholder="Note for the agent (optional)" aria-label="Note for the agent" onInput={(e) => setNote((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing) go(note.trim() ? 'block' : 'allow'); }} />
+        <input class="note-in" disabled={busy} value={note} placeholder="Note for the agent (optional)" aria-label="Note for the agent" onInput={(e) => setNote((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
         <button class="btn sm" disabled={busy} onClick={() => go('block')}>{note.trim() ? 'Block with note' : 'Block'}</button>
         <button class="btn sm primary" disabled={busy} onClick={() => go('allow')}>Allow</button>
       </div>
@@ -134,12 +135,12 @@ export function Steer({ c }: { c: RunData }) {
           onInput={(e) => { const v = (e.target as HTMLTextAreaElement).value; setText(v); saveDraft(id, v); }}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
         <span class="seg" role="radiogroup" aria-label="When it reads it">
-          <button role="radio" aria-checked={mode === 'next'} class={mode === 'next' ? 'on' : ''} onClick={() => setMode('next')} title="It reads this after its current step">Next step</button>
-          <button role="radio" aria-checked={mode === 'redirect'} class={mode === 'redirect' ? 'on' : ''} onClick={() => setMode('redirect')} title="Stop its next action and read this first">Stop &amp; redirect</button>
+          <button role="radio" aria-checked={mode === 'next'} class={mode === 'next' ? 'on' : ''} onKeyDown={(e) => { if (e.key.startsWith("Arrow")) { e.preventDefault(); setMode("redirect"); (e.currentTarget.nextElementSibling as HTMLElement)?.focus(); } }} onClick={() => setMode('next')} title="It reads this after its current step">Next step</button>
+          <button role="radio" aria-checked={mode === 'redirect'} class={mode === 'redirect' ? 'on' : ''} onKeyDown={(e) => { if (e.key.startsWith("Arrow")) { e.preventDefault(); setMode("next"); (e.currentTarget.previousElementSibling as HTMLElement)?.focus(); } }} onClick={() => setMode('redirect')} title="Stop its next action and read this first">Stop &amp; redirect</button>
         </span>
         <button class="btn sm primary" disabled={sending || !text.trim()} onClick={send}>{sending ? 'Sending…' : 'Send'}</button>
       </div>
-      {sent || waitingMsgs.length ? <div class="muted small steer-sent">{sent || `${waitingMsgs.length} message${waitingMsgs.length === 1 ? '' : 's'} waiting for its next step.`}</div> : null}
+      {draftError.value ? <p class="notice bad" role="alert">{draftError.value}</p> : null}{waitingMsgs.length ? <details class="queued-messages"><summary>{waitingMsgs.length} queued message(s)</summary>{waitingMsgs.map((m) => <p key={m.id}>{m.text}<small> · Waiting for agent acceptance</small></p>)}</details> : null}{sent || waitingMsgs.length ? <div class="muted small steer-sent">{sent || `${waitingMsgs.length} message${waitingMsgs.length === 1 ? '' : 's'} waiting for its next step.`}</div> : null}
     </div>
   );
 }

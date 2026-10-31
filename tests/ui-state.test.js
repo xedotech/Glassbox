@@ -10,6 +10,28 @@ function load(file, extras = {}) {
   vm.runInNewContext(code, ctx);
   return module.exports;
 }
+test('Failed draft storage keeps the current text in memory and reports the limitation', () => {
+  const store = load('drafts.ts', { localStorage: { getItem() { return ''; }, setItem() { throw new Error('full'); } }, sessionStorage: { getItem() { return ''; } } });
+  assert.equal(store.writeDraft('draft', 'Do not lose this'), false);
+  assert.equal(store.readDraft('draft'), 'Do not lose this');
+  assert.match(store.draftError.value, /only in this window/);
+});
+test('Research attribution distinguishes pages on the same website', () => {
+  const { researchUrl } = load('research-url.ts', { URL });
+  assert.notEqual(researchUrl('https://example.com/a'), researchUrl('https://example.com/b'));
+  assert.equal(researchUrl('https://example.com/a#part'), researchUrl('https://example.com/a'));
+  assert.equal(researchUrl('broken'), null);
+});
+test('Workspace imports are atomic when persistence fails', () => {
+  const storage = new Map(); let full = false;
+  const store = load('workspace-tools.ts', { localStorage: { getItem: (k) => storage.get(k), setItem: (k, v) => { if (full) throw new Error('full'); storage.set(k, v); } } });
+  store.updateTask('original', { name: 'Keep me' }); full = true;
+  assert.equal(store.importWorkspace({ extra: { note: 'Imported' } }), false);
+  assert.equal(store.taskMeta.value.original.name, 'Keep me');
+  assert.equal(store.taskMeta.value.extra, undefined);
+  full = false; assert.equal(store.importWorkspace({ extra: { archived: true, note: 'Imported' } }), true);
+  assert.equal(store.taskMeta.value.extra.archived, true);
+});
 test('Derived task summaries and ranges reuse work, then invalidate on live changes', () => {
   const { RunData } = load('state.ts');
   const make = (id, t, kind, extra = {}) => ({ id, t, kind, agent: 'main', status: 'done', meta: {}, files: [], ...extra });

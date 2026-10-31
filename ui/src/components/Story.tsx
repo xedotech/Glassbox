@@ -92,9 +92,9 @@ function Item({ s }: { s: Step }) {
   const on = selected.value === s.id;
   const clickable = s.kind !== 'compaction';
   return (
-    <div data-step={s.id} data-kind={s.kind} data-state={s.status} class={`item item-${s.kind} ${on ? 'on' : ''}`} role={clickable ? 'button' : undefined} tabIndex={clickable ? 0 : undefined}
+    <div data-step={s.id} data-kind={s.kind} data-state={s.status} class={`item item-${s.kind} ${on ? 'on' : ''}`} role="group"
       onClick={() => clickable && pick(s.id)} onKeyDown={(e) => { if (clickable && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(s.id); } }}>
-      <ItemBody s={s} />
+      <ItemBody s={s} />{clickable ? <button class="link-btn evidence-action" onClick={(e) => { e.stopPropagation(); pick(s.id); }}>View evidence</button> : null}
     </div>
   );
 }
@@ -128,6 +128,8 @@ export function Story({ c }: { c: RunData }) {
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState('');
+  const [searchLimit, setSearchLimit] = useState(100);
+  useEffect(() => setSearchLimit(100), [filter, activityFilter.value]);
   const r = rev.value;
   const chs = useMemo(() => chapters(c), [c, r, activityFilter.value, steer.value && steer.value.control.pending.length]);
   const sel = selected.value;
@@ -173,8 +175,8 @@ export function Story({ c }: { c: RunData }) {
       <div class="story-scroll" ref={box} onScroll={onScroll}>
         {matches ? (
           <div class="story-inner">
-            <p class="muted small">{matches.length ? plural(matches.length, 'step') + ' match' + (matches.length === 1 ? 'es' : '') : 'Nothing in this run matches.'}</p>
-            {matches.slice(0, 400).map((s) => <Item s={s} />)}
+            <p class="muted small">{matches.length ? `Showing ${Math.min(searchLimit, matches.length)} of ${matches.length} matching steps` : 'Nothing in this task matches.'}</p>
+            {matches.slice(0, searchLimit).map((s) => <Item key={s.id} s={s} />)}{matches.length > searchLimit ? <button class="btn" onClick={() => setSearchLimit(searchLimit + 100)}>Show more matches</button> : null}
           </div>
         ) : (
           <div class="story-inner">

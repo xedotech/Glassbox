@@ -21,7 +21,8 @@ type Mode = 'after' | 'before' | 'overlay' | 'side' | 'changes';
 const texts = new Map<string, Promise<string | null>>();
 function textOf(run: string, a: string, i: number, hash: string | null) {
   const k = `${run}/${a}/${i}/${hash}`;
-  if (!texts.has(k)) texts.set(k, get<{ text: string | null }>(`/api/artifact/text?id=${encodeURIComponent(run)}&a=${a}&i=${i}`).then((r) => r.text).catch(() => null));
+  if (texts.size >= 64 && !texts.has(k)) texts.delete(texts.keys().next().value!);
+  if (!texts.has(k)) texts.set(k, get<{ text: string | null }>(`/api/artifact/text?id=${encodeURIComponent(run)}&a=${a}&i=${i}`).then((r) => r.text).catch(() => { texts.delete(k); return null; }));
   return texts.get(k)!;
 }
 

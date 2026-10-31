@@ -14,7 +14,7 @@ async function request(path: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 20000);
   try { return await fetch(path, { ...init, signal: controller.signal }); }
-  catch (e) { throw new ApiError((e as Error).name === 'AbortError' ? 'Glassbox took too long to respond. Your draft is safe. Try again.' : 'Couldn’t reach Glassbox. Check the connection and try again.'); }
+  catch (e) { throw new ApiError((e as Error).name === 'AbortError' ? 'Glassbox took too long to respond. Check the task before retrying; the request may have reached the agent.' : 'Couldn’t reach Glassbox. Check the connection and try again.'); }
   finally { clearTimeout(timer); }
 }
 

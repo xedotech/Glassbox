@@ -20,7 +20,7 @@ export function WorkspaceBackup() {
       for (const [id, raw] of entries) {
         if (!id || id.length > 200 || !raw || typeof raw !== 'object') throw new Error('The backup contains an invalid task.');
         const v = raw as Record<string, unknown>;
-        validated[id] = { name: typeof v.name === 'string' ? v.name.slice(0, 120) : '', note: typeof v.note === 'string' ? v.note.slice(0, 20000) : '', pinned: v.pinned === true, archived: v.archived === true };
+        validated[id] = { name: typeof v.name === 'string' ? v.name.slice(0, 120) : '', note: typeof v.note === 'string' ? v.note.slice(0, 20000) : '', deliverables: Array.isArray(v.deliverables) ? v.deliverables.filter((x): x is string => typeof x === 'string').slice(0, 500) : [], pinned: v.pinned === true, archived: v.archived === true };
       }
       if (!importWorkspace(validated)) throw new Error('Storage is full. Your workspace is unchanged; free space and retry.');
       setMessage(`Imported ${entries.length} task entries.`);

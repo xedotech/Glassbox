@@ -129,6 +129,7 @@ class RunsApi {
 
   // GET handlers. Each returns JSON text, or undefined when the path isn't ours.
   get(p, url) {
+    if (p === '/api/search') return this.search(url);
     if (p === '/api/runs') {
       return maskedJson({ runs: this.core.list({ source: url.searchParams.get('source') || null, q: url.searchParams.get('q') || null }) });
     }
@@ -175,6 +176,18 @@ class RunsApi {
       return maskedJson({ records: raw });
     }
     return undefined;
+  }
+
+  async search(url) {
+    if (this.searching) throw Object.assign(new Error('Another transcript page is being searched. Try again shortly.'), { userFacing: true });
+    this.searching = true;
+    let isolated;
+    try {
+      isolated = new Core({ claudeHome: this.core.claudeHome, codexHome: this.core.codexHome, appRoots: this.core.appRoots, cacheFile: null, cacheDir: null, watch: false });
+      // Reuse discovery descriptors, but never evict a user's open live session.
+      isolated.runs = new Map(this.core.runs);
+      return maskedJson(await require('./core/search').searchRecords(isolated, url.searchParams));
+    } finally { if (isolated) isolated.stop(); this.searching = false; }
   }
 }
 

@@ -6,6 +6,7 @@ import { stream } from '../api';
 import { Home } from './WorkHome';
 import { stepNeighbour } from './RunView';
 import { Workspace, activeTab } from './Workspace';
+import { TranscriptSearch, transcriptSearchOpen, searchTarget } from './TranscriptSearch';
 import { Shell } from './Shell';
 import { paletteOpen, workspaceError } from '../workspace-tools';
 import { CommandPalette } from './CommandPalette';
@@ -81,6 +82,7 @@ export function App() {
     return () => { stop(); window.removeEventListener('keydown', onKey); };
   }, []);
 
+  useEffect(() => { const target = searchTarget.value; if (target && current.value?.run.id === target.run) { pick(target.step); searchTarget.value = null; } }, [current.value, searchTarget.value]);
   const r = route.value;
   useEffect(() => { if (r.page === 'run') { openRun(r.id); loadSteer(r.id); } else { current.value = null; steer.value = null; document.title = 'Glassbox'; } }, [r.page === 'run' ? r.id : '']);
 
@@ -89,7 +91,7 @@ export function App() {
       <Shell>{r.page === 'home' ? <Home /> : <Workspace />}</Shell>
       {settingsOpen.value ? <Settings /> : null}
       {newAgentOpen.value ? <NewAgent /> : null}
-      {paletteOpen.value ? <CommandPalette /> : null}
+      {paletteOpen.value ? <CommandPalette /> : null}{transcriptSearchOpen.value ? <TranscriptSearch /> : null}
       {workspaceError.value ? <div class="workspace-save-error" role="alert"><span>{workspaceError.value}</span><button class="icon-btn" aria-label="Dismiss workspace error" onClick={() => { workspaceError.value = null; }}>×</button></div> : null}
       {!connected.value ? <div class="offline" role="status">Lost touch with Glassbox. Trying again…</div> : null}
     </div>

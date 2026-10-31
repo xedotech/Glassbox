@@ -6,6 +6,7 @@ import { Icon, Logo, SourceIcon } from '../icons';
 import { newAgentOpen } from './TaskDialog';
 import { oneLine } from '../format';
 import { paletteOpen, taskMeta, taskTitle } from '../workspace-tools';
+import { transcriptSearchOpen } from './TranscriptSearch';
 import { Dialog } from './Dialog';
 
 export function Shell({ children }: { children: ComponentChildren }) {
@@ -19,6 +20,7 @@ export function Shell({ children }: { children: ComponentChildren }) {
     <button class="workspace-brand" onClick={() => navigate('all')} aria-label="Glassbox home"><Logo /><span>glassbox<span class="brand-dot">.</span></span></button>
     <button class="create-work" onClick={() => { sidebarOpen.value = false; newAgentOpen.value = true; }}><Icon name="plus" size={17} /><span>New task</span><kbd>N</kbd></button>
     <button class="sidebar-search" aria-label="Open command palette" title="Find work (Ctrl+K)" onClick={() => { sidebarOpen.value = false; paletteOpen.value = true; }}><Icon name="lens" size={16} /><span>Find tasks</span><kbd>Ctrl K</kbd></button>
+    <button class="sidebar-search" onClick={() => { sidebarOpen.value = false; transcriptSearchOpen.value = true; }}><Icon name="search" size={16} /><span>Search content</span></button>
     <nav class="primary-nav" aria-label="Workspace">
       <button class={r.page === 'home' && workFilter.value === 'all' ? 'active' : ''} onClick={() => navigate('all')} title="All work"><Icon name="grid" /><span>All work</span><small>{list.length}</small></button>
       <button class={r.page === 'home' && workFilter.value === 'live' ? 'active' : ''} onClick={() => navigate('live')} title="Live activity"><Icon name="activity" /><span>Live activity</span>{live ? <small>{live}</small> : null}</button>

@@ -262,7 +262,7 @@ class App {
     const sid = body.sid || url.searchParams.get('id');
 
     if (get && p === '/api/stream') return this.stream(req, url) || null;
-    if (get) { const j = this.runs.get(p, url); if (j !== undefined) return { __json: j }; }
+    if (get) { const j = await this.runs.get(p, url); if (j !== undefined) return { __json: j }; }
     if (get && p === '/api/settings') return this.settingsPayload();
     if (get && p === '/api/steer') return { control: this.control.publicCtl(sid), live: this.control.liveFor(sid), launch: this.agents.publicLaunch(sid), liveControl: this.control.isInstalled(), codexControl: !!this.control.codexInstalled() };
     if (get && p === '/api/state') {

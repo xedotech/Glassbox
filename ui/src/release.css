@@ -37,3 +37,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @media(max-width: 760px) { .task-heading-actions { flex-wrap: wrap; } .task-heading-actions .btn { min-height: 40px; } .home-content { padding-top: 18px; } .task-card p { font-size: .9rem; } .workspace-pulse > button { padding: 12px; } }
 @media(forced-colors: active) { button, .task-card, .status-pill { border: 1px solid ButtonText; } .answer-card { border-top-color: Highlight; } }
 .task-capability { display:block; font-size:.75rem; color:var(--muted); margin:0 0 8px; } .result-info > small { display:block; font-size:.75rem; margin:5px 0; }
+
+.transcript-dialog { width:min(860px, calc(100vw - 24px)); padding:24px; max-height:90dvh; overflow:auto; }
+.transcript-dialog > p { font-size:.85rem; line-height:1.6; color:var(--muted); }
+.transcript-dialog form, .saved-filters form { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
+.transcript-dialog form input { flex:1; min-width:150px; } .transcript-dialog select { max-width:240px; }
+.transcript-hits { display:grid; gap:10px; margin:18px 0; } .transcript-hits > button { text-align:left; background:var(--raised); border:1px solid var(--line); border-radius:8px; padding:14px; display:grid; gap:6px; }
+.transcript-hits pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.8rem; line-height:1.6; color:var(--muted); margin:0; }
+.project-dashboard { margin:12px 0 20px; } .project-dashboard > button { margin-right:20px; }
+.project-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; margin-top:12px; }
+.project-grid > button { padding:16px; border:1px solid var(--line); border-radius:10px; text-align:left; display:grid; gap:8px; background:var(--panel); }
+.project-grid > button.selected { border-color:var(--accent); } .project-grid span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:.78rem; } .project-grid small { font-size:.8rem; }
+.filter-extras { display:flex; align-items:flex-start; gap:14px; margin:10px 0 18px; } .saved-filters { flex:1; } .saved-filter { display:inline-flex; align-items:center; margin:4px 8px 0 0; border:1px solid var(--line); border-radius:7px; }
+.result-item { min-width:0; } .result-item .result-card { width:100%; } .deliverable-toggle { margin:8px 0 12px; font-size:.8rem; }
+.task-requirements { margin:8px 0; } .task-requirements summary { cursor:pointer; padding:8px 0; font-size:.85rem; } .task-requirements label { margin-top:12px; }
+@media(max-width:600px) { .transcript-dialog select { max-width:100%; width:100%; } .project-grid { grid-template-columns:1fr; } .filter-extras { flex-wrap:wrap; } }

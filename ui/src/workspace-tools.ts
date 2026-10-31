@@ -1,10 +1,10 @@
 import { signal } from '@preact/signals';
 import type { RunSummary } from './types';
 
-export interface TaskMeta { pinned?: boolean; name?: string; note?: string; archived?: boolean; }
+export interface TaskMeta { pinned?: boolean; name?: string; note?: string; archived?: boolean; deliverables?: string[]; }
 const KEY = 'gb.workspace.tasks.v1';
 function read(): Record<string, TaskMeta> {
-  try { const raw = JSON.parse(localStorage.getItem(KEY) || '{}'); if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}; return Object.fromEntries(Object.entries(raw).filter(([id, v]) => id.length <= 200 && v && typeof v === 'object').map(([id, value]) => { const v = value as TaskMeta; return [id, { pinned: v.pinned === true, archived: v.archived === true, name: typeof v.name === 'string' ? v.name.slice(0, 120) : '', note: typeof v.note === 'string' ? v.note.slice(0, 20000) : '' }]; })); } catch { return {}; }
+  try { const raw = JSON.parse(localStorage.getItem(KEY) || '{}'); if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}; return Object.fromEntries(Object.entries(raw).filter(([id, v]) => id.length <= 200 && v && typeof v === 'object').map(([id, value]) => { const v = value as TaskMeta; return [id, { deliverables: Array.isArray(v.deliverables) ? v.deliverables.filter((x) => typeof x === 'string').slice(0, 500) : [], pinned: v.pinned === true, archived: v.archived === true, name: typeof v.name === 'string' ? v.name.slice(0, 120) : '', note: typeof v.note === 'string' ? v.note.slice(0, 20000) : '' }]; })); } catch { return {}; }
 }
 export const taskMeta = signal<Record<string, TaskMeta>>(read());
 export const workspaceError = signal<string | null>(null);

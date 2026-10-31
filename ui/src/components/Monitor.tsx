@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { artifactOpen, selected, pick, playhead, fullStep, rev, prefs } from '../state';
 import type { RunData } from '../state';
-import { get } from '../api';
+import { get, post } from '../api';
 import { Icon, Mark } from '../icons';
 import { clock, dur, oneLine, plural, base } from '../format';
 import { diffLines } from '../diff';
@@ -47,7 +47,11 @@ function viewKind(a: { kind: string; path: string }, v: V | null) {
 }
 
 // ---------- views ----------
-function Picture({ url, alt }: { url: string; alt: string }) { return <img class="pic" src={url} alt={alt} draggable={false} />; }
+function Picture({ url, alt }: { url: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [url]);
+  return failed ? <div class="preview-failure" role="status"><Icon name="image-view" size={32} /><b>Preview unavailable</b><p>This file could not be displayed. Open Changes to inspect the recorded content, or try another version.</p><button class="btn" onClick={() => setFailed(false)}>Try preview again</button></div> : <img class="pic" src={url} alt={alt} draggable={false} onError={() => setFailed(true)} />;
+}
 
 // A live page in a sandbox, drawn at desktop width and scaled to fit.
 function Page({ url, title }: { url: string; title: string }) {
@@ -176,6 +180,9 @@ function ImageCard({ c, v }: { c: RunData; v: V }) {
 
 export function Monitor({ c, a }: { c: RunData; a: Artifact }) {
   const [data, setData] = useState<VersionsResp | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [revealing, setRevealing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>('after');
   const [mix, setMix] = useState(0.5);
@@ -187,7 +194,7 @@ export function Monitor({ c, a }: { c: RunData; a: Artifact }) {
     let live = true; setErr(null);
     get<VersionsResp>(`/api/artifact/versions?id=${encodeURIComponent(c.run.id)}&a=${a.id}`).then((d) => { if (live) setData(d); }).catch((e) => live && setErr(e.message));
     return () => { live = false; };
-  }, [c.run.id, a.id, sig]);
+  }, [c.run.id, a.id, sig, retry]);
 
   const list = data ? data.versions.filter((v) => !v.before) : [];
   const at = playhead.value;
@@ -204,7 +211,7 @@ export function Monitor({ c, a }: { c: RunData; a: Artifact }) {
     if (!auto || !list.length) return;
     let i = cur ? list.indexOf(cur) : -1;
     if (i >= list.length - 1) i = -1;
-    const tick = () => { i++; if (i >= list.length) { setAuto(false); return; } const s = list[i].step; if (s) pick(s); };
+    const tick = () => { if (document.hidden) return; i++; if (i >= list.length) { setAuto(false); return; } const s = list[i].step; if (s) pick(s, false); };
     tick();
     const t = setInterval(tick, prefs.value.motion === 'reduced' ? 1600 : 1100);
     return () => clearInterval(t);
@@ -216,15 +223,16 @@ export function Monitor({ c, a }: { c: RunData; a: Artifact }) {
   const cmd = step && step.sub === 'command';
   void r;
 
-  if (err) return <div class="monitor"><p class="honest">{err}</p></div>;
+  if (err) return <div class="center-msg"><Icon name="warn" size={26} /><p role="alert">{err}</p><div class="button-row"><button class="btn" onClick={() => { artifactOpen.value = null; }}>Back to results</button><button class="btn primary" onClick={() => { setErr(null); setRetry(retry + 1); }}>Try again</button></div></div>;
   const modes: [Mode, string][] = visual ? [['after', 'After'], ['before', 'Before'], ['overlay', 'Overlay'], ['side', 'Side by side'], ['changes', 'Changes']] : [['after', 'After'], ['before', 'Before'], ['side', 'Side by side'], ['changes', 'Changes']];
   const real = list.filter((v) => v.status !== 'unchanged');
 
   return (
     <div class="monitor">
       <div class="monitor-bar">
-        <button class="icon-btn sm" aria-label="Back to the story" title="Back to the story (Esc)" onClick={() => { artifactOpen.value = null; }}><Icon name="back" size={14} /></button>
+        <button class="btn subtle" aria-label="Back to results" onClick={() => { artifactOpen.value = null; }}><Icon name="back" size={14} />Results</button>
         <span class="tag mono">{a.name}{cur ? ` · v${cur.n} of ${real.length}` : ''}</span>
+        <button class="btn subtle" disabled={revealing} title={a.path} onClick={async () => { setRevealing(true); setFileError(null); try { await post('/api/reveal', { path: a.path }); } catch (e) { setFileError((e as Error).message); } finally { setRevealing(false); } }}><Icon name="folder" size={14} />{revealing ? 'Opening…' : 'File location'}</button>
         {cur && cur.status === 'rebuilt' ? <span class="tag" title={cur.note || 'Rebuilt from the recorded changes'}>rebuilt</span> : null}
         {cur && cur.status === 'missing' ? <span class="tag tag-warn">can't rebuild</span> : null}
         <span class="grow" />
@@ -235,6 +243,7 @@ export function Monitor({ c, a }: { c: RunData; a: Artifact }) {
         {kind === 'page' && data && data.canRender ? <button class={`btn sm ${livePage ? '' : 'ghost'}`} aria-pressed={livePage} title="Run the page itself, in a sandbox, instead of a picture of it" onClick={() => setLivePage(!livePage)}><Icon name="web" size={12} />Live page</button> : null}
         <button class={`btn sm ${auto ? '' : 'ghost'}`} onClick={() => setAuto(!auto)} title="Play every version in order">{auto ? <><Icon name="pause" size={12} />Stop</> : <><Icon name="play" size={12} />Play the build</>}</button>
       </div>
+      {fileError ? <p class="notice bad" role="alert">{fileError}</p> : null}
       <div class={`stage stage-${kind}`}>
         {!data ? <span class="spinner" aria-label="Loading versions" /> : !cur ? <p class="muted">No versions yet.</p> : <Stage kind={kind} run={c.run.id} a={data.artifact} v={cur} prevV={prev} mode={mode} mix={mix} livePage={livePage} canRender={data.canRender} />}
       </div>
@@ -254,7 +263,7 @@ export function Monitor({ c, a }: { c: RunData; a: Artifact }) {
       ) : null}
       <div class="vstrip" role="group" aria-label="Versions">
         {list.map((v) => (
-          <button class={`vthumb ${v === cur ? 'on' : ''} st-${v.status}`} title={`v${v.n} · ${v.op} · ${clock(v.t)}${v.note ? ' · ' + v.note : ''}`} onClick={() => v.step && pick(v.step)}>
+          <button class={`vthumb ${v === cur ? 'on' : ''} st-${v.status}`} title={`v${v.n} · ${v.op} · ${clock(v.t)}${v.note ? ' · ' + v.note : ''}`} onClick={() => v.step && pick(v.step, false)}>
             {(kind === 'picture' || kind === 'svg') && v.url ? <img src={v.url} alt="" loading="lazy" draggable={false} /> : kind === 'page' && v.url && data && data.canRender ? <img src={`/api/artifact/render?id=${encodeURIComponent(c.run.id)}&a=${a.id}&i=${v.i}`} alt="" loading="lazy" draggable={false} /> : <span class="vthumb-n mono">{v.status === 'unchanged' ? '×' : `v${v.n}`}</span>}
             <span class="vthumb-label mono">{v.status === 'unchanged' ? '×' : `v${v.n}`}</span>
           </button>

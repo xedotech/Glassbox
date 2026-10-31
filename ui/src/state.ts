@@ -19,8 +19,10 @@ export function go(r: Route) { location.hash = r.page === 'run' ? `#/run/${encod
 export const runs = signal<RunSummary[]>([]);
 export const connected = signal(true);
 export const loadError = signal<string | null>(null);
+export const runsLoading = signal(true);
 export async function loadRuns() {
-  try { runs.value = (await get<{ runs: RunSummary[] }>('/api/runs')).runs; loadError.value = null; } catch (e) { loadError.value = (e as Error).message; }
+  runsLoading.value = true;
+  try { runs.value = (await get<{ runs: RunSummary[] }>('/api/runs')).runs; loadError.value = null; } catch (e) { loadError.value = (e as Error).message; } finally { runsLoading.value = false; }
 }
 
 // ---------- the open run ----------
@@ -96,12 +98,14 @@ export const speed = signal(8);
 export const following = signal(true);
 export const artifactOpen = signal<string | null>(null); // artifact id shown in the monitor
 
+let openRequest = 0;
 export async function openRun(id: string) {
-  batch(() => { current.value = null; runError.value = null; selected.value = null; playhead.value = null; playing.value = false; following.value = true; artifactOpen.value = null; });
+  const request = ++openRequest;
+  batch(() => { current.value = null; runError.value = null; selected.value = null; playhead.value = null; playing.value = false; following.value = true; artifactOpen.value = null; inspectorOpen.value = false; timelineFolded.value = true; });
   try {
     const snap = await get<Snapshot>(`/api/run?id=${encodeURIComponent(id)}`);
-    if (route.value.page === 'run' && route.value.id === id) { current.value = new RunData(snap); rev.value++; }
-  } catch (e) { runError.value = (e as Error).message; }
+    if (request === openRequest && route.value.page === 'run' && route.value.id === id) { current.value = new RunData(snap); rev.value++; }
+  } catch (e) { if (request === openRequest && route.value.page === 'run' && route.value.id === id) runError.value = (e as Error).message; }
 }
 
 export function applyDelta(id: string, d: Delta) {
@@ -135,10 +139,11 @@ export function fullStep(s: Step | null | undefined): Step | null {
 export const selectedStep = computed(() => { rev.value; const c = current.value; return c && selected.value ? fullStep(c.byId.get(selected.value)) : null; });
 
 // Pick a step: the playhead moves to it and every view shows it.
-export function pick(stepId: string | null) {
+export function pick(stepId: string | null, showDetails = true) {
   const c = current.value;
   batch(() => {
     selected.value = stepId;
+    if (stepId && showDetails) inspectorOpen.value = true;
     const s = stepId && c ? c.byId.get(stepId) : null;
     if (s && s.t) { playhead.value = s.t; following.value = false; }
   });
@@ -146,8 +151,9 @@ export function pick(stepId: string | null) {
 export function backToLive() { batch(() => { selected.value = null; playhead.value = null; following.value = true; playing.value = false; }); }
 
 // ---------- appearance ----------
-export const DEFAULT_PREFS: Prefs = { theme: 'system', accent: 'signal', textSize: 'm', density: 'comfortable', motion: 'full' };
+export const DEFAULT_PREFS: Prefs = { theme: 'system', accent: 'blue', textSize: 'm', density: 'comfortable', motion: 'full' };
 export const prefs = signal<Prefs>(DEFAULT_PREFS);
+export const prefError = signal<string | null>(null);
 export const settings = signal<{ previewKey: string; liveControl?: boolean; answerPromptsHere?: boolean; [k: string]: unknown } | null>(null);
 export async function loadPrefs() {
   try { const s = await get<{ ui: Partial<Prefs>; previewKey: string }>('/api/settings'); settings.value = s; prefs.value = { ...DEFAULT_PREFS, ...(s.ui || {}) }; } catch { /* keep defaults */ }
@@ -162,8 +168,10 @@ export function previewUrl(runId: string, a: { id: string; path: string; name: s
   return `/p/${key}/${encodeURIComponent(runId)}/${a.id}/${index}/${encodeURIComponent(name)}`;
 }
 export function setPref<K extends keyof Prefs>(k: K, v: Prefs[K]) {
+  const old = prefs.value[k];
+  prefError.value = null;
   prefs.value = { ...prefs.value, [k]: v };
-  post('/api/settings', { ui: { [k]: v } }).catch(() => { /* saved next time */ });
+  return post('/api/settings', { ui: { [k]: v } }).catch((e) => { if (prefs.value[k] === v) prefs.value = { ...prefs.value, [k]: old }; prefError.value = (e as Error).message; });
 }
 
 // Panels the person opened or closed by hand. null = let the layout decide.
@@ -172,3 +180,4 @@ export const inspectorOpen = signal<boolean | null>(null);
 export const timelineFolded = signal<boolean | null>(null);
 export const readingBack = signal(false);
 export const settingsOpen = signal(false);
+export const settingsSection = signal<'appearance' | 'connections' | 'controls'>('appearance');

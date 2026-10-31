@@ -246,7 +246,7 @@ export function Timeline({ c, folded }: { c: RunData; folded: boolean }) {
                 return art.versions.map((v, idx) => ({ v, idx })).filter(({ v }) => !v.before && v.t && v.t >= tLo && v.t <= tHi).map(({ v, idx }) => {
                   const url = pic && v.status === 'done' ? previewUrl(c.run.id, art, idx) : null;
                   return (
-                    <button tabIndex={-1} class={`vtile st-${v.status}${v.step && v.step === sel ? ' on' : ''}${url ? ' pic-tile' : ''}`} style={{ left: `${x(v.t!) - LABEL - (url ? 20 : 13)}px` }} title={`${art.name} v${v.n} · ${clock(v.t)}`} onClick={(e) => { e.stopPropagation(); artifactOpen.value = art.id; if (v.step) pick(v.step); }} onPointerDown={(e) => e.stopPropagation()}>
+                    <button tabIndex={-1} class={`vtile st-${v.status}${v.step && v.step === sel ? ' on' : ''}${url ? ' pic-tile' : ''}`} style={{ left: `${x(v.t!) - LABEL - (url ? 20 : 13)}px` }} title={`${art.name} v${v.n} · ${clock(v.t)}`} onClick={(e) => { e.stopPropagation(); artifactOpen.value = art.id; if (v.step) pick(v.step, false); }} onPointerDown={(e) => e.stopPropagation()}>
                       {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <span class="mono">{v.status === 'failed' || v.status === 'blocked' ? '×' : `v${v.n}`}</span>}
                     </button>
                   );

@@ -28,7 +28,19 @@ Sign-in happens in the official Claude Code and Codex tools, in a terminal windo
 - **Claude desktop app tasks** (the ones that work in a folder on your PC), read from the app's own folder in `%APPDATA%\Claude`.
 - Ordinary **claude.ai or chatgpt.com chats** live on those websites, not on your PC, so they can't appear here.
 
-## Find your way around
+## Workspace preview (31 October 2026)
+
+The current source replaces the Studio interface with a focused workspace:
+
+- **All work**, **Live activity**, and **Needs you** in the sidebar.
+- **New task**: describe the work, choose Codex or Claude, and choose a folder. Drafts are saved locally; permissions start at Ask before changes.
+- A task opens on **Overview**. **Activity**, **Results**, **Research**, **Plan**, and **Model calls** give each part of the work its own space.
+- Open a result to review its versions. Select an action for its evidence. Open **Timeline** when you want to replay the session.
+- **Settings & connections** separates appearance, account status, and control setup.
+
+See [the redesign and validation notes](docs/WORKSPACE_REDESIGN.md). This is a review preview; the installed copy is not automatically replaced.
+
+## Earlier 0.2 interface notes
 
 One window, three columns: **sessions** on the left, the **story** in the middle, **details** on the right (only when you ask for them).
 

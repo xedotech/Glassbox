@@ -5,6 +5,16 @@ import type { Agent, State, Step } from './types';
 import { STATE_LABEL } from './format';
 
 const P: Record<string, JSX.Element> = {
+  plus: <path d="M12 5v14M5 12h14" />,
+  grid: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
+  activity: <path d="M3 12h4l3-7 4 14 3-7h4" />,
+  menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+  refresh: <><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6" /></>,
+  shield: <><path d="M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6" /></>,
+  check: <path d="M5 12l4 4L19 6" />,
+  'arrow-right': <path d="M4 12h16M14 6l6 6-6 6" />,
+  'arrow-up-right': <path d="M6 18L18 6M6 6h12v12" />,
+  spark: <><path d="M12 3l2.7 6.3L21 12l-6.3 2.7L12 21l-2.7-6.3L3 12l6.3-2.7zM20 2v4M18 4h4" /></>,
   think: <path d="M12 3a6 6 0 0 0-3.5 10.9V17h7v-3.1A6 6 0 0 0 12 3zM9.5 20h5" />,
   say: <path d="M4 5h16v11H9l-5 4z" />,
   you: <><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></>,

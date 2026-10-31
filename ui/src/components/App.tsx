@@ -3,10 +3,12 @@ import { effect } from '@preact/signals';
 import { settings, route, runs, connected, loadRuns, openRun, applyDelta, prefs, loadPrefs, current, go, selected, binOpen, inspectorOpen, timelineFolded, playing, settingsOpen, backToLive, pick, readingBack, artifactOpen } from '../state';
 import { stream } from '../api';
 import { layout } from '../layout';
-import { Home } from './Home';
-import { RunView, stepNeighbour } from './RunView';
+import { Home } from './WorkHome';
+import { stepNeighbour } from './RunView';
+import { Workspace } from './Workspace';
+import { Shell } from './Shell';
 import { Settings } from './Settings';
-import { NewAgent, newAgentOpen } from './NewAgent';
+import { NewAgent, newAgentOpen } from './TaskDialog';
 import { onControl, onLive, onLaunch, onSettings, loadSteer, steer } from '../steer';
 import type { Prefs } from '../types';
 
@@ -30,6 +32,7 @@ function typing(t: EventTarget | null) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (document.querySelector('dialog[open]')) return;
   if (e.key === 'Escape') {
     if (settingsOpen.value) { settingsOpen.value = false; return; }
     if (newAgentOpen.value) { newAgentOpen.value = false; return; }
@@ -42,6 +45,8 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.key === ' ' || e.key.startsWith('Arrow')) && (e.target as HTMLElement | null)?.closest('button, a, [role="button"], [role="tab"]')) return;
+  if (e.key.toLowerCase() === 'n') { e.preventDefault(); newAgentOpen.value = true; return; }
   const inRun = route.value.page === 'run' && !!current.value;
   if (e.key === '/') { e.preventDefault(); const box = document.querySelector<HTMLInputElement>('[data-search]'); box?.focus(); box?.select(); return; }
   if (!inRun) return;
@@ -78,7 +83,7 @@ export function App() {
 
   return (
     <div class="app">
-      {r.page === 'home' ? <Home /> : <RunView />}
+      <Shell>{r.page === 'home' ? <Home /> : <Workspace />}</Shell>
       {settingsOpen.value ? <Settings /> : null}
       {newAgentOpen.value ? <NewAgent /> : null}
       {!connected.value ? <div class="offline" role="status">Lost touch with Glassbox. Trying again…</div> : null}

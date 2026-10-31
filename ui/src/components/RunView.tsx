@@ -14,7 +14,7 @@ import { Inspector } from './Inspector';
 import { Timeline } from './Timeline';
 import { Steer } from './Steer';
 import { ViewTabs, view, Research, Calls, Direction } from './Views';
-import { newAgentOpen } from './NewAgent';
+import { newAgentOpen } from './TaskDialog';
 import type { Step } from '../types';
 
 // Steps a person reads: not model-call bookkeeping, hooks, or thinking that wasn't kept.
@@ -44,7 +44,7 @@ export function titleOf(c: RunData) { return c.run.title || c.run.aiTitle || one
 const SPEEDS = [4, 8, 16, 32];
 
 // Replay: the playhead moves through the run at 4–32× and every view follows it.
-function usePlayback() {
+export function usePlayback() {
   useEffect(() => {
     if (!playing.value) return;
     const c = current.value;
@@ -55,8 +55,12 @@ function usePlayback() {
     // Advance in squeezed time: busy stretches play at the chosen speed, idle gaps pass quickly.
     const tm = c.timemap;
     let v = tm.v(playhead.value);
-    let last = performance.now(), raf = 0;
+    let last = performance.now(), painted = last, raf = 0;
     const tick = (now: number) => {
+      if (document.hidden) { last = now; raf = requestAnimationFrame(tick); return; }
+      // The UI needs a readable replay, not a full application redraw at 120 Hz.
+      if (now - painted < 80) { raf = requestAnimationFrame(tick); return; }
+      painted = now;
       v = Math.min(tm.total, v + (now - last) * speed.value);
       last = now;
       const t = Math.min(hi, tm.t(v));

@@ -1,0 +1,96 @@
+import { useEffect, useState, useMemo } from 'preact/hooks';
+import { signal } from '@preact/signals';
+import { current, rev, route, runError, go, openRun, pick, selected, inspectorOpen, timelineFolded, readingBack, artifactOpen, playhead, playing, speed, backToLive, fullStep, previewUrl } from '../state';
+import type { RunData } from '../state';
+import type { Artifact } from '../types';
+import { Icon, Mark, SourceIcon, StateBadge, stepIcon } from '../icons';
+import { SOURCE_LABEL, oneLine, plural, clock, base, modelLabel } from '../format';
+import { Story } from './Story';
+import { Monitor } from './Monitor';
+import { Inspector } from './Inspector';
+import { Timeline } from './Timeline';
+import { Research, Calls, Direction } from './Views';
+import { Steer } from './Steer';
+import { steer } from '../steer';
+import { Markdown } from '../markdown';
+import { MenuButton } from './Shell';
+import { Dialog } from './Dialog';
+import { stepNeighbour, titleOf, usePlayback } from './RunView';
+
+type Tab = 'overview' | 'activity' | 'results' | 'research' | 'direction' | 'calls';
+const activeTab = signal<Tab>('overview');
+const TABS: [Tab, string, string][] = [['overview', 'Overview', 'grid'], ['activity', 'Activity', 'activity'], ['results', 'Results', 'files'], ['research', 'Research', 'web'], ['direction', 'Plan', 'plan'], ['calls', 'Model calls', 'model-call']];
+
+function Preview({ c, a }: { c: RunData; a: Artifact }) {
+  const [failed, setFailed] = useState(false);
+  const versions = a.versions;
+  let i = versions.length - 1;
+  while (i >= 0 && (versions[i].before || versions[i].status !== 'done')) i--;
+  const url = i >= 0 && ['svg', 'image', 'page-shot'].includes(a.kind) ? previewUrl(c.run.id, a, i) : null;
+  useEffect(() => setFailed(false), [url]);
+  return <span class={`result-preview preview-${a.kind}`}>{url && !failed ? <img src={url} alt="" loading="lazy" onError={() => setFailed(true)} /> : <><Icon name={a.kind === 'page' ? 'web' : ['image', 'svg'].includes(a.kind) ? 'image-gen' : a.kind === 'code' ? 'code' : 'read'} size={30} /><span>{failed ? 'Preview unavailable' : a.kind === 'page' ? 'Web page' : a.kind === 'svg' ? 'Illustration' : a.kind === 'image' ? 'Image' : a.kind === 'code' ? 'Code' : 'File'}</span></>}</span>;
+}
+
+function artifacts(c: RunData) { return [...c.artifacts.values()].filter((a) => a.versions.some((v) => !v.before)).sort((a, b) => Math.max(0, ...b.versions.map((v) => v.t || 0)) - Math.max(0, ...a.versions.map((v) => v.t || 0))); }
+function ResultCard({ c, a }: { c: RunData; a: Artifact }) {
+  const made = a.versions.filter((v) => !v.before);
+  return <button class="result-card" onClick={() => { artifactOpen.value = a.id; activeTab.value = 'results'; }} title={a.path}><Preview c={c} a={a} /><span class="result-info"><b>{a.name}</b><span>{plural(made.length, 'version')}{made.some((v) => v.status === 'blocked' || v.status === 'failed') ? ' · includes an unsuccessful change' : ''}</span></span><Icon name="arrow-up-right" size={16} /></button>;
+}
+
+function Results({ c }: { c: RunData }) {
+  const [filter, setFilter] = useState('');
+  const all = useMemo(() => artifacts(c), [c, rev.value]);
+  const shown = all.filter((a) => `${a.name} ${a.path}`.toLowerCase().includes(filter.toLowerCase()));
+  return <div class="workspace-scroll"><div class="results-page"><div class="section-heading"><div><h2>Things made along the way</h2><p>Open a file to review its versions, changes, and the step behind it.</p></div></div><label class="work-search result-search"><Icon name="lens" /><input data-search aria-label="Find a result" placeholder="Find a file…" value={filter} onInput={(e) => setFilter(e.currentTarget.value)} /></label>{shown.length ? <div class="results-grid">{shown.map((a) => <ResultCard key={a.id} c={c} a={a} />)}</div> : <div class="work-empty"><Icon name="files" size={30} /><h3>{all.length ? 'No matching files' : 'The work will appear here'}</h3><p>{all.length ? 'Try another file name or folder.' : 'Files written or changed by the agents appear with their recorded versions. A file appearing here does not mean it has been tested or delivered.'}</p></div>}</div></div>;
+}
+
+function Overview({ c }: { c: RunData }) {
+  const r = rev.value;
+  const arts = useMemo(() => artifacts(c), [c, r]);
+  const lead = c.agentOrder[0];
+  const prompt = [...c.steps].reverse().find((s) => s.kind === 'you' && s.agent === lead && !s.meta.whileWorking);
+  const lastSay = [...c.steps].reverse().find((s) => s.kind === 'say' && s.agent === lead && (!prompt || c.steps.indexOf(s) > c.steps.indexOf(prompt)));
+  const response = fullStep(lastSay);
+  const tools = c.steps.filter((s) => s.kind === 'tool');
+  const failures = tools.filter((s) => s.status === 'failed');
+  const recent = tools.slice(-5).reverse();
+  const s = steer.value;
+  const pending = s?.id === c.run.id ? s.control.pending.length : 0;
+  const selectedStatus = pending ? 'Your input is needed' : c.run.live ? 'Work is in progress' : 'A record of the work';
+  return <div class="workspace-scroll"><div class="overview-content">
+    <div class="overview-lead"><div><span class="section-kicker">THE BIG PICTURE</span><h2>{selectedStatus}</h2><p>{pending ? 'Review the pending action in the controls below.' : c.run.live ? 'Follow the latest activity and review results as they arrive.' : 'Review what happened, what was produced, and the evidence behind each step.'}</p></div><span class={`status-pill ${pending ? 'needs-you' : c.run.live ? 'is-live' : ''}`}><i />{pending ? 'Needs you' : c.run.live ? 'Active' : 'Recorded session'}</span></div>
+    <div class="overview-columns"><div class="overview-main">
+      <section class="brief-card"><span class="card-label"><Icon name="you" size={16} />You asked</span><p>{prompt?.text || prompt?.title || c.run.firstPrompt || 'No task description was kept in this record.'}</p></section>
+      <section class="answer-card"><div class="card-heading"><span class="card-label"><Icon name="spark" size={16} />Latest agent update</span>{lastSay ? <button class="link-btn" onClick={() => pick(lastSay.id)}>View evidence<Icon name="chev" size={13} /></button> : null}</div>{response ? <div class="answer-text"><Markdown text={response.text || response.title} /></div> : <div class="waiting-update"><Icon name="activity" size={24} /><p>{c.run.live ? 'Waiting for the agent’s first update. Its actions appear in Activity.' : 'No agent reply was recorded after this request. You can still review its actions.'}</p><button class="btn" onClick={() => { activeTab.value = 'activity'; }}>View activity</button></div>}</section>
+      {arts.length ? <section><div class="section-heading"><h3>Results <span class="count">{arts.length}</span></h3><button class="link-btn" onClick={() => { activeTab.value = 'results'; }}>View all<Icon name="chev" size={13} /></button></div><div class="results-grid overview-results">{arts.slice(0, 3).map((a) => <ResultCard key={a.id} c={c} a={a} />)}</div></section> : null}
+      {failures.length ? <section class="issue-card"><div class="card-heading"><span><Icon name="warn" size={16} />{plural(failures.length, 'recorded issue')}</span><button class="link-btn" onClick={() => { activeTab.value = 'activity'; }}>Review activity</button></div><p class="muted small">These actions failed during the session. Later steps may have resolved them.</p>{failures.slice(-3).map((x) => <button key={x.id} class="issue-link" onClick={() => pick(x.id)}><span>{oneLine(x.title, 100)}</span><Icon name="chev" size={14} /></button>)}</section> : null}
+    </div><aside class="overview-side" aria-label="Task summary"><section class="context-card"><h3>Working on this</h3>{c.agentOrder.map((id) => { const a = c.agents.get(id)!; return <div key={id} class="agent-summary"><span class="agent-avatar"><Mark agent={a} size={20} /></span><div><b>{a.name || 'Agent'}</b><span>{modelLabel(a.model) || a.role || 'Model not recorded'}</span>{a.doing ? <p>{oneLine(a.doing, 100)}</p> : null}</div><StateBadge state={a.state} /></div>; })}</section><section class="context-card"><h3>In this session</h3><dl class="session-facts"><div><dt>Actions</dt><dd>{tools.length}</dd></div><div><dt>Files made or changed</dt><dd>{arts.length}</dd></div><div><dt>Model calls</dt><dd>{c.run.stats.modelCalls}</dd></div><div><dt>Source</dt><dd>{SOURCE_LABEL[c.run.source]}</dd></div></dl>{c.run.cwd ? <div class="context-folder"><Icon name="folder" size={15} /><span title={c.run.cwd}>{c.run.cwd}</span></div> : null}</section><section class="context-card"><div class="section-heading"><h3>Recent activity</h3><button class="link-btn" onClick={() => { activeTab.value = 'activity'; }}>All</button></div>{recent.length ? recent.map((x) => <button key={x.id} class="recent-action" onClick={() => pick(x.id)}><Icon name={stepIcon(x)} size={15} /><span><b>{oneLine(x.title, 72)}</b><small>{clock(x.t)}</small></span><i class={`action-dot action-${x.status}`} /></button>) : <p class="muted small">No actions recorded yet.</p>}</section></aside></div>
+  </div></div>;
+}
+
+export function Workspace() {
+  rev.value;
+  usePlayback();
+  const c = current.value;
+  const id = route.value.page === 'run' ? route.value.id : '';
+  useEffect(() => { activeTab.value = 'overview'; }, [id]);
+  useEffect(() => { if (c) document.title = `${titleOf(c)} · Glassbox`; }, [c && titleOf(c)]);
+  if (runError.value) return <div class="center-msg"><Icon name="warn" size={30} /><h2>Couldn’t open this task</h2><p role="alert">{runError.value}</p><div class="button-row"><button class="btn" onClick={() => go({ page: 'home' })}>All work</button><button class="btn primary" onClick={() => openRun(id)}>Try again</button></div></div>;
+  if (!c || c.run.id !== id) return <div class="workspace-loading" role="status"><span class="spinner" /><h2>Opening your task</h2><p>Loading its activity and results…</p></div>;
+  const arts = artifacts(c);
+  const timelineOpen = timelineFolded.value === false;
+  const preview = artifactOpen.value ? c.artifacts.get(artifactOpen.value) : null;
+  const tab = activeTab.value;
+  const [lo, hi] = c.range;
+  const tabContent = tab === 'overview' ? <Overview c={c} /> : tab === 'activity' ? <Story key={id} c={c} /> : tab === 'results' ? <Results c={c} /> : tab === 'research' ? <Research c={c} /> : tab === 'direction' ? <Direction c={c} /> : <Calls c={c} />;
+  return <div class="task-workspace">
+    <header class="page-top task-top"><MenuButton /><button class="back-home" onClick={() => go({ page: 'home' })}><Icon name="back" size={15} />All work</button><Icon name="chev" size={12} /><SourceIcon source={c.run.source} /><span class="task-top-project">{base(c.run.cwd || '') || SOURCE_LABEL[c.run.source]}</span><span class="grow" /><button class="btn subtle" onClick={() => { inspectorOpen.value = true; }}><Icon name="note" size={15} />Session details</button></header>
+    <div class="task-heading"><div><h1 title={titleOf(c)}>{titleOf(c)}</h1><p>{SOURCE_LABEL[c.run.source]}<span>·</span>{plural(c.agentOrder.length, 'agent')}{c.run.branch ? <><span>·</span>{c.run.branch}</> : null}</p></div>{c.run.live ? <span class="status-pill is-live"><i />Active</span> : null}</div>
+    <nav class="workspace-tabs" aria-label="Task views">{TABS.map(([key, label, icon]) => <button key={key} aria-current={tab === key && !preview ? 'page' : undefined} class={tab === key && !preview ? 'active' : ''} onClick={() => { activeTab.value = key; artifactOpen.value = null; }}><Icon name={icon} size={16} /><span>{label}</span>{key === 'results' && arts.length ? <small>{arts.length}</small> : null}</button>)}</nav>
+    <main class="workspace-body" id="task-content">{preview ? <Monitor key={preview.id} c={c} a={preview} /> : tabContent}</main>
+    <Steer key={id} c={c} />
+    <footer class="review-toolbar"><button class={`btn subtle ${timelineOpen ? 'on' : ''}`} aria-expanded={timelineOpen} onClick={() => { timelineFolded.value = !timelineFolded.value; readingBack.value = false; }}><Icon name="bottomPanel" size={16} />Timeline<Icon name={timelineOpen ? 'chevDown' : 'chevUp'} size={13} /></button><span class="review-hint">{selected.value ? 'Reviewing a recorded moment' : 'Evidence is one click away'}</span><span class="grow" />{playhead.value != null ? <button class="btn subtle" onClick={backToLive}>{c.run.live ? 'Jump to live' : 'Back to latest'}</button> : null}{timelineOpen ? <><span class="transport" role="group" aria-label="Playback"><button class="tbtn" aria-label="Previous step" onClick={() => { const s = stepNeighbour(-1); if (s) pick(s.id); }}><Icon name="prev" size={13} /></button><button class="tbtn" aria-label={playing.value ? 'Pause replay' : 'Play replay'} onClick={() => { playing.value = !playing.value; }}><Icon name={playing.value ? 'pause' : 'play'} size={14} /></button><button class="tbtn" aria-label="Next step" onClick={() => { const s = stepNeighbour(1); if (s) pick(s.id); }}><Icon name="next" size={13} /></button></span><button class="tbtn tbtn-text" aria-label="Playback speed" onClick={() => { speed.value = speed.value === 32 ? 4 : speed.value * 2; }}>{speed.value}×</button><span class="replay-clock mono">{clock(playhead.value ?? hi)}</span></> : <span class="record-time">Started {clock(lo)}</span>}</footer>
+    {timelineOpen ? <section class="timeline workspace-timeline" aria-label="Timeline"><Timeline c={c} folded={false} /></section> : null}
+    {inspectorOpen.value ? <Dialog label="Evidence and session details" class="evidence-dialog" close={() => { inspectorOpen.value = false; }}><div class="drawer-heading"><span><Icon name="read" size={17} />Evidence & details</span><button class="icon-btn" aria-label="Close details" onClick={() => { inspectorOpen.value = false; }}><Icon name="close" /></button></div><div class="inspector"><Inspector c={c} /></div></Dialog> : null}
+  </div>;
+}

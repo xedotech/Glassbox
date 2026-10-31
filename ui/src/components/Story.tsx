@@ -88,7 +88,7 @@ function Item({ s }: { s: Step }) {
   const clickable = s.kind !== 'compaction';
   return (
     <div data-step={s.id} class={`item item-${s.kind} ${on ? 'on' : ''}`} role={clickable ? 'button' : undefined} tabIndex={clickable ? 0 : undefined}
-      onClick={() => clickable && pick(s.id)} onKeyDown={(e) => { if (e.key === 'Enter') pick(s.id); }}>
+      onClick={() => clickable && pick(s.id)} onKeyDown={(e) => { if (clickable && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(s.id); } }}>
       <ItemBody s={s} />
     </div>
   );

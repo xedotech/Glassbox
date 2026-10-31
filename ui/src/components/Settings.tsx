@@ -1,9 +1,11 @@
 // Appearance: theme, accent, text size, density, motion. Saved, so they stay next time.
 import { useState } from 'preact/hooks';
-import { prefs, setPref, settingsOpen, settings } from '../state';
+import { prefs, setPref, settingsOpen, settings, prefError, settingsSection } from '../state';
 import { post } from '../api';
 import { Icon } from '../icons';
 import type { Prefs } from '../types';
+import { Dialog } from './Dialog';
+import { Connections } from './Connections';
 
 function Seg<K extends keyof Prefs>({ k, label, options }: { k: K; label: string; options: [Prefs[K], string][] }) {
   return (
@@ -22,6 +24,10 @@ function LiveControl() {
   const s = settings.value;
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const change = async (key: string, endpoint: string, body: unknown) => {
+    setBusy(key); setErr(null);
+    try { settings.value = { ...(await post<any>(endpoint, body)), previewKey: s?.previewKey } as any; } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
+  };
   const flip = async (agent: 'claude' | 'codex', on: boolean) => {
     setBusy(agent); setErr(null);
     try { settings.value = { ...(await post<any>('/api/livecontrol', { agent, on })), previewKey: s?.previewKey } as any; } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
@@ -48,11 +54,11 @@ function LiveControl() {
         <span>Glassbox tools for Codex <span class="muted small">(lets Codex post a short “why” to the run; adds one block to config.toml and a skill, backed up first)</span></span>
       </label>
       <label class="switch-row">
-        <input type="checkbox" role="switch" checked={!!(s && (s as any).imageTool)} disabled={!(s && (s as any).openaiKey)} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; settings.value = { ...(await post<any>('/api/settings', { imageTool: v })), previewKey: s?.previewKey } as any; }} />
+        <input type="checkbox" role="switch" checked={!!(s && (s as any).imageTool)} disabled={busy !== null || !(s && (s as any).openaiKey)} onChange={(e) => change('image', '/api/settings', { imageTool: e.currentTarget.checked })} />
         <span>Image tool with previews <span class="muted small">{s && (s as any).openaiKey ? '(agents can make pictures with your OpenAI key, which costs you a little; Glassbox keeps up to 3 previews from while each one is drawn)' : '(needs an OpenAI key: set OPENAI_API_KEY, or sign Codex in with a key)'}</span></span>
       </label>
       <label class="switch-row">
-        <input type="checkbox" role="switch" checked={!!(s && s.answerPromptsHere)} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; settings.value = { ...(await post<any>('/api/settings', { answerPromptsHere: v })), previewKey: s?.previewKey } as any; }} />
+        <input type="checkbox" role="switch" checked={!!(s && s.answerPromptsHere)} disabled={busy !== null} onChange={(e) => change('prompts', '/api/settings', { answerPromptsHere: e.currentTarget.checked })} />
         <span>Answer Claude Code's permission prompts here</span>
       </label>
       {err ? <p class="notice bad">{err}</p> : null}
@@ -63,11 +69,14 @@ function LiveControl() {
 const ACCENTS: [Prefs['accent'], string][] = [['signal', 'Signal orange'], ['blue', 'Blue'], ['green', 'Green'], ['violet', 'Violet'], ['pink', 'Pink'], ['amber', 'Amber']];
 
 export function Settings() {
+  const [tab, setTab] = useState<'appearance' | 'connections' | 'controls'>(settingsSection.value);
   return (
-    <>
-      <div class="scrim clear" onClick={() => { settingsOpen.value = false; }} />
-      <div class="popover settings" role="dialog" aria-label="Appearance">
-        <div class="pop-h"><b>Appearance</b><button class="icon-btn sm" aria-label="Close" onClick={() => { settingsOpen.value = false; }}><Icon name="close" size={13} /></button></div>
+    <Dialog label="Settings" class="settings-dialog" close={() => { settingsOpen.value = false; }}>
+        <div class="dialog-heading"><div><h2>Make yourself at home.</h2><p class="dialog-intro">Your workspace, your way.</p></div><button class="icon-btn" aria-label="Close settings" onClick={() => { settingsOpen.value = false; }}><Icon name="close" /></button></div>
+        <nav class="settings-tabs" aria-label="Settings sections">{(['appearance', 'connections', 'controls'] as const).map((t) => <button key={t} class={t === tab ? 'active' : ''} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}>{t === 'appearance' ? 'Appearance' : t === 'connections' ? 'Connections' : 'Controls'}</button>)}</nav>
+        <div class="settings-content">
+        {tab === 'connections' ? <Connections /> : tab === 'controls' ? <LiveControl /> : <>
+        <div class="settings-section-heading"><h3>A little more you</h3><p>Change the look without changing how your agents work.</p></div>
         <Seg k="theme" label="Theme" options={[['system', 'Match Windows'], ['dark', 'Dark'], ['light', 'Light']]} />
         <div class="set-row">
           <span class="set-label">Accent</span>
@@ -78,9 +87,10 @@ export function Settings() {
         <Seg k="textSize" label="Text size" options={[['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']]} />
         <Seg k="density" label="Density" options={[['comfortable', 'Roomy'], ['compact', 'Compact']]} />
         <Seg k="motion" label="Motion" options={[['full', 'Full'], ['reduced', 'Reduced']]} />
-        <LiveControl />
-        <p class="muted small">Keys: <kbd>[</kbd> things being made · <kbd>]</kbd> details · <kbd>T</kbd> timeline · <kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> steps · <kbd>/</kbd> search · <kbd>Esc</kbd> close</p>
-      </div>
-    </>
+        {prefError.value ? <p class="notice bad" role="alert">Couldn’t save that preference. {prefError.value}</p> : null}
+        <div class="keyboard-guide"><h3>A few useful shortcuts</h3><span><kbd>N</kbd> New task</span><span><kbd>/</kbd> Search this view</span><span><kbd>T</kbd> Timeline</span><span><kbd>]</kbd> Details</span><span><kbd>Esc</kbd> Close</span></div>
+        </>}
+        </div>
+    </Dialog>
   );
 }

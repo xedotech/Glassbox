@@ -2,15 +2,23 @@
 
 export class ApiError extends Error {}
 
+async function request(path: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 20000);
+  try { return await fetch(path, { ...init, signal: controller.signal }); }
+  catch (e) { throw new ApiError((e as Error).name === 'AbortError' ? 'Glassbox took too long to respond. Your draft is safe. Try again.' : 'Couldn’t reach Glassbox. Check the connection and try again.'); }
+  finally { clearTimeout(timer); }
+}
+
 export async function get<T>(path: string): Promise<T> {
-  const r = await fetch(path, { headers: { accept: 'application/json' } });
+  const r = await request(path, { headers: { accept: 'application/json' } });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError(body.error || `Glassbox couldn't load that (${r.status}).`);
   return body as T;
 }
 
 export async function post<T>(path: string, data: unknown): Promise<T> {
-  const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+  const r = await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError(body.error || `Glassbox couldn't do that (${r.status}).`);
   return body as T;

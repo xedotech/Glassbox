@@ -290,15 +290,15 @@ class App {
         const launch = this.agents.publicLaunch(sid);
         // A Codex agent Glassbox started takes messages straight into its running turn.
         if (launch && launch.agent === 'codex' && launch.canFollowUp) {
+          await this.agents.followUp(sid, text);
           const m = this.control.queueMessage(sid, text, 'next');
           this.control.markDelivered(sid, [m], 'sent to Codex');
-          this.agents.followUp(sid, text);
           return { ok: true, delivered: true };
         }
         if (launch && launch.agent === 'claude' && (launch.state === 'idle' || launch.state === 'exited')) {
+          await this.agents.followUp(sid, text);
           const m = this.control.queueMessage(sid, text, 'next');
           this.control.markDelivered(sid, [m], 'sent as a follow-up');
-          this.agents.followUp(sid, text);
           return { ok: true, delivered: true };
         }
         this.control.queueMessage(sid, text, body.mode);

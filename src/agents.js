@@ -106,7 +106,10 @@ class Agents {
 
   sendUserMessage(l, sid, text) {
     const msg = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: String(text) }] }, parent_tool_use_id: null, session_id: sid };
-    l.proc.stdin.write(JSON.stringify(msg) + '\n');
+    return new Promise((resolve, reject) => {
+      if (!l.proc || !l.proc.stdin || !l.proc.stdin.writable) return reject(Object.assign(new Error('The agent connection closed. Your message was not sent.'), { userFacing: true }));
+      l.proc.stdin.write(JSON.stringify(msg) + '\n', (err) => err ? reject(Object.assign(new Error('Couldn’t send to the agent. Try again after checking its connection.'), { userFacing: true })) : resolve(true));
+    });
   }
 
   async launchClaude(exe, cwd, prompt, mode) {
@@ -117,7 +120,7 @@ class Agents {
     ctl.approveHere = mode !== 'full';
     this.app.registerLaunched(sid, 'claude', cwd, prompt);
     this.startClaudeProcess(sid, exe, cwd, this.claudeArgs(mode, ['--session-id', sid]), l);
-    this.sendUserMessage(l, sid, prompt);
+    await this.sendUserMessage(l, sid, prompt);
     this.app.control.setLive(sid, { state: 'thinking', note: 'Starting…', tool: null });
     this.setState(sid, { state: 'starting' });
     return { sessionId: sid };
@@ -173,19 +176,19 @@ class Agents {
     return { sessionId: sid };
   }
 
-  followUp(sid, text) {
+  async followUp(sid, text) {
     const l = this.launched.get(sid);
     if (l && l.agent === 'codex' && l.app && l.proc) {
-      l.app.say(text).catch(() => {});
+      try { await l.app.say(text); } catch (e) { throw Object.assign(new Error(`Codex did not accept the message: ${e.message}`), { userFacing: true }); }
       this.setState(sid, { state: 'working' });
       return true;
     }
-    if (!l || l.agent !== 'claude') return false;
+    if (!l || l.agent !== 'claude') throw Object.assign(new Error('That agent is no longer connected. Your message was not sent.'), { userFacing: true });
     if (!l.proc) {
       // The process ended: pick the same conversation back up.
       this.startClaudeProcess(sid, l.exe, l.cwd, this.claudeArgs(l.mode, ['--resume', sid]), l);
     }
-    this.sendUserMessage(l, sid, text);
+    await this.sendUserMessage(l, sid, text);
     this.setState(sid, { state: 'working' });
     this.app.control.setLive(sid, { state: 'thinking', note: 'Working on your follow-up', tool: null });
     return true;

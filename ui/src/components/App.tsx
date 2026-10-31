@@ -1,12 +1,13 @@
 import { useEffect } from 'preact/hooks';
 import { effect } from '@preact/signals';
-import { settings, route, runs, connected, loadRuns, openRun, applyDelta, prefs, loadPrefs, current, go, selected, binOpen, inspectorOpen, timelineFolded, playing, settingsOpen, backToLive, pick, readingBack, artifactOpen } from '../state';
+import { settings, route, runs, connected, loadRuns, openRun, applyDelta, prefs, loadPrefs, current, go, selected, inspectorOpen, timelineFolded, playing, settingsOpen, backToLive, pick, readingBack, artifactOpen } from '../state';
 import { stream } from '../api';
-import { layout } from '../layout';
 import { Home } from './WorkHome';
 import { stepNeighbour } from './RunView';
-import { Workspace } from './Workspace';
+import { Workspace, activeTab } from './Workspace';
 import { Shell } from './Shell';
+import { paletteOpen, workspaceError } from '../workspace-tools';
+import { CommandPalette } from './CommandPalette';
 import { Settings } from './Settings';
 import { NewAgent, newAgentOpen } from './TaskDialog';
 import { onControl, onLive, onLaunch, onSettings, loadSteer, steer } from '../steer';
@@ -32,14 +33,16 @@ function typing(t: EventTarget | null) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    if (!document.querySelector('dialog[open]') || paletteOpen.value) { e.preventDefault(); paletteOpen.value = !paletteOpen.value; }
+    return;
+  }
   if (document.querySelector('dialog[open]')) return;
   if (e.key === 'Escape') {
     if (settingsOpen.value) { settingsOpen.value = false; return; }
     if (newAgentOpen.value) { newAgentOpen.value = false; return; }
     if (typing(e.target)) { (e.target as HTMLElement).blur(); return; }
-    const L = layout.value;
-    if (L.binFloats) { binOpen.value = false; return; }
-    if (L.inspFloats && inspectorOpen.value) { inspectorOpen.value = false; return; }
+    if (inspectorOpen.value) { inspectorOpen.value = false; return; }
     if (artifactOpen.value) { artifactOpen.value = null; return; }
     if (selected.value) { backToLive(); return; }
     return;
@@ -50,11 +53,10 @@ function onKey(e: KeyboardEvent) {
   const inRun = route.value.page === 'run' && !!current.value;
   if (e.key === '/') { e.preventDefault(); const box = document.querySelector<HTMLInputElement>('[data-search]'); box?.focus(); box?.select(); return; }
   if (!inRun) return;
-  const L = layout.value;
-  if (e.key === '[') { e.preventDefault(); binOpen.value = !L.binShown; }
-  else if (e.key === ']') { e.preventDefault(); inspectorOpen.value = !L.inspShown; }
-  else if (e.key === 't' || e.key === 'T') { e.preventDefault(); readingBack.value = false; timelineFolded.value = !L.folded; }
-  else if (e.key === ' ') { e.preventDefault(); playing.value = !playing.value; }
+  if (e.key === '[') { e.preventDefault(); activeTab.value = 'results'; artifactOpen.value = null; }
+  else if (e.key === ']') { e.preventDefault(); inspectorOpen.value = !inspectorOpen.value; }
+  else if (e.key === 't' || e.key === 'T') { e.preventDefault(); readingBack.value = false; timelineFolded.value = timelineFolded.value === false; if (timelineFolded.value) playing.value = false; }
+  else if (e.key === ' ') { e.preventDefault(); if (!playing.value) timelineFolded.value = false; playing.value = !playing.value; }
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const s = stepNeighbour(e.key === 'ArrowRight' ? 1 : -1); if (s) pick(s.id); }
 }
 
@@ -86,6 +88,8 @@ export function App() {
       <Shell>{r.page === 'home' ? <Home /> : <Workspace />}</Shell>
       {settingsOpen.value ? <Settings /> : null}
       {newAgentOpen.value ? <NewAgent /> : null}
+      {paletteOpen.value ? <CommandPalette /> : null}
+      {workspaceError.value ? <div class="workspace-save-error" role="alert"><span>{workspaceError.value}</span><button class="icon-btn" aria-label="Dismiss workspace error" onClick={() => { workspaceError.value = null; }}>×</button></div> : null}
       {!connected.value ? <div class="offline" role="status">Lost touch with Glassbox. Trying again…</div> : null}
     </div>
   );

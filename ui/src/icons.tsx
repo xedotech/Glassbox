@@ -5,6 +5,10 @@ import type { Agent, State, Step } from './types';
 import { STATE_LABEL } from './format';
 
 const P: Record<string, JSX.Element> = {
+  pin: <><path d="M8 3h8l-1 6 4 4H5l4-4zM12 13v8" /></>,
+  download: <><path d="M12 3v12M7 10l5 5 5-5M4 16v5h16v-5" /></>,
+  list: <><path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1" /></>,
+  copy: <><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   grid: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
   activity: <path d="M3 12h4l3-7 4 14 3-7h4" />,

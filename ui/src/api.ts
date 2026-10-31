@@ -2,6 +2,14 @@
 
 export class ApiError extends Error {}
 
+export async function download(path: string, filename: string) {
+  const r = await request(path, {});
+  if (!r.ok) { const body = await r.json().catch(() => ({})); throw new ApiError(body.error || 'Couldn’t prepare the download. Try again.'); }
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a'); a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 async function request(path: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 20000);

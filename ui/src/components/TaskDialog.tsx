@@ -4,18 +4,20 @@ import { get, post } from '../api';
 import { go, settingsOpen, settingsSection } from '../state';
 import { Icon } from '../icons';
 import { Dialog } from './Dialog';
+import { templates } from '../workspace-tools';
 
 export const newAgentOpen = signal(false);
 const DRAFT = 'gb.newagent';
 function loadDraft() { try { return JSON.parse(localStorage.getItem(DRAFT) || sessionStorage.getItem(DRAFT) || '{}'); } catch { return {}; } }
 function saveDraft(draft: unknown) { try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch {} }
-export function seedTask(prompt: string) { saveDraft({ ...loadDraft(), prompt }); newAgentOpen.value = true; }
+export function seedTask(prompt: string, cwd?: string) { const old = loadDraft(); saveDraft({ ...old, prompt, ...(cwd ? { cwd } : {}), previousPrompt: old.prompt && old.prompt !== prompt ? old.prompt : old.previousPrompt }); newAgentOpen.value = true; }
 
 export function NewAgent() {
   const d = loadDraft();
   const [agent, setAgent] = useState<'claude' | 'codex'>(d.agent === 'claude' ? 'claude' : 'codex');
   const [cwd, setCwd] = useState<string>(d.cwd || '');
   const [prompt, setPrompt] = useState<string>(d.prompt || '');
+  const [previousPrompt, setPreviousPrompt] = useState<string>(d.previousPrompt || '');
   const [mode, setMode] = useState<string>(['ask', 'edits', 'full'].includes(d.mode) ? d.mode : 'ask');
   const [advanced, setAdvanced] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
@@ -24,7 +26,7 @@ export function NewAgent() {
   const [err, setErr] = useState<string | null>(null);
   const inFlight = useRef(false);
   useEffect(() => { let alive = true; get<{ recent: string[] }>('/api/folders').then((r) => { if (alive) { setRecent(r.recent || []); if (!cwd && r.recent?.[0]) setCwd(r.recent[0]); } }).catch(() => {}); return () => { alive = false; }; }, []);
-  useEffect(() => { saveDraft({ agent, cwd, prompt, mode }); }, [agent, cwd, prompt, mode]);
+  useEffect(() => { saveDraft({ agent, cwd, prompt, mode, previousPrompt }); }, [agent, cwd, prompt, mode, previousPrompt]);
   const close = () => { if (!inFlight.current) newAgentOpen.value = false; };
   const start = async () => {
     if (inFlight.current || !cwd.trim() || !prompt.trim()) return;
@@ -41,6 +43,8 @@ export function NewAgent() {
     <div class="dialog-heading"><span class="dialog-symbol"><Icon name="spark" size={22} /></span><button class="icon-btn" aria-label="Close new task" disabled={busy} onClick={close}><Icon name="close" /></button></div>
     <h2>What would you like to do?</h2><p class="dialog-intro">Give your agent a task. Follow the work here.</p>
     <form onSubmit={(e) => { e.preventDefault(); start(); }}>
+      {!prompt.trim() ? <div class="dialog-templates" aria-label="Task templates">{templates.map((t) => <button key={t.name} type="button" onClick={() => setPrompt(t.prompt)}><Icon name={t.icon} size={14} />{t.name}</button>)}</div> : null}
+      {previousPrompt ? <button type="button" class="restore-draft" onClick={() => { setPrompt(previousPrompt); setPreviousPrompt(''); }}>A previous draft is saved. Restore it<Icon name="back" size={14} /></button> : null}
       <label class="task-field"><span>Your task</span><textarea autoFocus required disabled={busy} rows={4} value={prompt} placeholder="Describe what you want to make, fix, or understand…" onInput={(e) => setPrompt(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (cwd.trim()) start(); else e.currentTarget.form?.reportValidity(); } }} /><small>Enter to start · Shift + Enter for a new line</small></label>
       <div class="task-provider" role="group" aria-label="Choose an agent"><button type="button" disabled={busy} aria-pressed={agent === 'codex'} class={agent === 'codex' ? 'on' : ''} onClick={() => setAgent('codex')}><span class="provider-mark">C</span><span><b>Codex</b><small>Your ChatGPT account</small></span><span class="provider-radio" /></button><button type="button" disabled={busy} aria-pressed={agent === 'claude'} class={agent === 'claude' ? 'on' : ''} onClick={() => setAgent('claude')}><span class="provider-mark claude-mark">✳</span><span><b>Claude Code</b><small>Your Claude account</small></span><span class="provider-radio" /></button></div>
       <label class="task-field"><span>Project folder</span><span class="folder-pick"><input required disabled={busy} class="text-in" list="gb-recent" value={cwd} placeholder="Choose a folder for this task" onInput={(e) => setCwd(e.currentTarget.value)} /><datalist id="gb-recent">{recent.map((x) => <option key={x} value={x} />)}</datalist><button type="button" class="btn" disabled={busy || browsing} onClick={browse}><Icon name="folder" size={16} />{browsing ? 'Opening…' : 'Browse'}</button></span></label>

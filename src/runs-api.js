@@ -108,6 +108,25 @@ class RunsApi {
 
   stop() { this.core.stop(); }
 
+  download(url) {
+    const id = url.searchParams.get('id');
+    if (url.pathname === '/api/run/report') {
+      const b = id && this.core.open(id);
+      if (!b) throw Object.assign(new Error('That session could not be found.'), { userFacing: true });
+      const { runReport } = require('./core/report');
+      return { body: runReport(b.snapshot()), type: 'text/markdown; charset=utf-8', filename: 'glassbox-session.md' };
+    }
+    if (url.pathname === '/api/artifact/download') {
+      const index = url.searchParams.get('i');
+      if (!/^\d+$/.test(index || '') || !Number.isSafeInteger(Number(index))) throw Object.assign(new Error('Choose a recorded version to download.'), { userFacing: true });
+      const { a, list } = this.artifact(id, url.searchParams.get('a'));
+      const v = list[Number(index)];
+      if (!v || v.deleted || (v.text == null && !v.buf)) throw Object.assign(new Error('The content of this version was not kept. Try another version.'), { userFacing: true });
+      return { body: v.text != null ? maskText(v.text) : v.buf, type: 'application/octet-stream', filename: String(a.name || 'artifact').split(/[\\/]/).pop().replace(/[\x00-\x1f]/g, '_') };
+    }
+    return null;
+  }
+
   // GET handlers. Each returns JSON text, or undefined when the path isn't ours.
   get(p, url) {
     if (p === '/api/runs') {

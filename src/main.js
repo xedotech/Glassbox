@@ -243,6 +243,10 @@ class App {
     }
 
     try {
+      if (req.method === 'GET' && (p === '/api/run/report' || p === '/api/artifact/download')) {
+        const file = this.runs.download(url);
+        return this.send(res, 200, file.body, file.type, { 'Content-Disposition': `attachment; filename="glassbox-export"; filename*=UTF-8''${encodeURIComponent(file.filename).replace(/'/g, '%27')}`, 'Content-Security-Policy': "sandbox; default-src 'none'" });
+      }
       const out = await this.api(req, url, p);
       if (out === undefined) return this.send(res, 404, { error: 'Not found' });
       return this.send(res, 200, out && out.__json !== undefined ? out.__json : out);

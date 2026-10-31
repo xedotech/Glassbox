@@ -28,6 +28,8 @@ export async function loadRuns() {
 // ---------- the open run ----------
 // Kept as plain arrays and maps that live updates change in place; `rev` tells views to redraw.
 export class RunData {
+  private fixedRange: [number, number] | null = null;
+  private summaryCache: { artifacts: Artifact[]; tools: Step[]; failures: Step[]; recent: Step[]; prompt: Step | null; lastSay: Step | null } | null = null;
   run: Run;
   steps: Step[] = [];
   byId = new Map<string, Step>();
@@ -47,6 +49,8 @@ export class RunData {
   }
   putAgent(a: Agent) { if (!this.agents.has(a.id)) this.agentOrder.push(a.id); this.agents.set(a.id, a); }
   apply(d: Delta) {
+    this.fixedRange = null;
+    this.summaryCache = null;
     if (d.run) this.run = d.run;
     for (const a of d.agents) this.putAgent(a);
     for (const t of d.turns) { const i = this.turns.findIndex((x) => x.id === t.id); if (i >= 0) this.turns[i] = t; else this.turns.push(t); }
@@ -61,6 +65,18 @@ export class RunData {
       while (i > 0 && (this.steps[i - 1].t || 0) > (s.t || 0)) i--;
       this.steps.splice(i, 0, s);
     }
+  }
+  get overview() {
+    if (this.summaryCache) return this.summaryCache;
+    const tools: Step[] = [], failures: Step[] = [];
+    let prompt: Step | null = null, lastSay: Step | null = null;
+    for (const s of this.steps) {
+      if (s.kind === 'you' && s.agent === this.agentOrder[0] && !s.meta.whileWorking) { prompt = s; lastSay = null; }
+      if (s.kind === 'say' && s.agent === this.agentOrder[0]) lastSay = s;
+      if (s.kind === 'tool') { tools.push(s); if (s.status === 'failed') failures.push(s); }
+    }
+    const artifacts = [...this.artifacts.values()].filter((a) => a.versions.some((v) => !v.before)).map((a) => ({ a, t: a.versions.reduce((n, v) => Math.max(n, v.t || 0), 0) })).sort((a, b) => b.t - a.t).map((x) => x.a);
+    return this.summaryCache = { artifacts, tools, failures, recent: tools.slice(-5).reverse(), prompt, lastSay };
   }
   // The run's time with idle stretches squeezed out (see timemap.ts), rebuilt when it changes.
   private tm: TimeMap | null = null;
@@ -79,9 +95,13 @@ export class RunData {
 
   // When the run started and when its last thing happened (or now, while it's live).
   get range(): [number, number] {
-    let lo = Infinity, hi = 0;
-    for (const s of this.steps) { if (s.t) { lo = Math.min(lo, s.t); hi = Math.max(hi, s.end || s.t); } }
-    if (!isFinite(lo)) lo = this.run.startedAt || Date.now();
+    if (!this.fixedRange) {
+      let lo = Infinity, hi = 0;
+      for (const s of this.steps) if (s.t) { lo = Math.min(lo, s.t); hi = Math.max(hi, s.end || s.t); }
+      if (!isFinite(lo)) lo = this.run.startedAt || Date.now();
+      this.fixedRange = [lo, hi];
+    }
+    let [lo, hi] = this.fixedRange;
     if (this.run.live) hi = Math.max(hi, Date.now());
     if (hi <= lo) hi = lo + 1000;
     return [lo, hi];
@@ -102,6 +122,7 @@ let openRequest = 0;
 export async function openRun(id: string) {
   const request = ++openRequest;
   batch(() => { current.value = null; runError.value = null; selected.value = null; playhead.value = null; playing.value = false; following.value = true; artifactOpen.value = null; inspectorOpen.value = false; timelineFolded.value = true; });
+  full.clear();
   try {
     const snap = await get<Snapshot>(`/api/run?id=${encodeURIComponent(id)}`);
     if (request === openRequest && route.value.page === 'run' && route.value.id === id) { current.value = new RunData(snap); rev.value++; }
@@ -129,7 +150,7 @@ export function fullStep(s: Step | null | undefined): Step | null {
   if (!full.has(k + '?') && c) {
     full.set(k + '?', s);
     get<Step>(`/api/run/step?id=${encodeURIComponent(c.run.id)}&step=${encodeURIComponent(s.id)}`)
-      .then((x) => { full.set(k, x); fullRev.value++; })
+      .then((x) => { full.set(k, x); if (full.size > 256) { const oldest = [...full.keys()].find((key) => !key.endsWith('?') && key !== k); if (oldest) full.delete(oldest); } fullRev.value++; })
       .catch(() => { /* keep showing the trimmed step */ })
       .finally(() => full.delete(k + '?'));
   }

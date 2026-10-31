@@ -10,6 +10,11 @@ import { readable } from './RunView';
 import { pendingKeys } from './Steer';
 import { steer } from '../steer';
 import type { Step } from '../types';
+import { signal } from '@preact/signals';
+
+type ActivityFilter = 'all' | 'actions' | 'replies' | 'reasoning' | 'issues';
+export const activityFilter = signal<ActivityFilter>('all');
+function matchesActivity(s: Step) { const f = activityFilter.value; return f === 'all' || (f === 'actions' ? s.kind === 'tool' : f === 'replies' ? s.kind === 'say' : f === 'reasoning' ? s.kind === 'think' : s.status === 'failed' || s.status === 'blocked'); }
 
 const WINDOW = 200;
 
@@ -38,7 +43,7 @@ function chapters(c: RunData): Chapter[] {
     if (s.kind === 'you' && s.agent === lead && !s.meta.whileWorking) {
       if (cur.you || cur.items.length) out.push(cur);
       cur = { key: s.id, you: s, items: [] };
-    } else cur.items.push(s);
+    } else if (matchesActivity(s)) cur.items.push(s);
   }
   if (cur.you || cur.items.length) out.push(cur);
   return out;
@@ -87,7 +92,7 @@ function Item({ s }: { s: Step }) {
   const on = selected.value === s.id;
   const clickable = s.kind !== 'compaction';
   return (
-    <div data-step={s.id} class={`item item-${s.kind} ${on ? 'on' : ''}`} role={clickable ? 'button' : undefined} tabIndex={clickable ? 0 : undefined}
+    <div data-step={s.id} data-kind={s.kind} data-state={s.status} class={`item item-${s.kind} ${on ? 'on' : ''}`} role={clickable ? 'button' : undefined} tabIndex={clickable ? 0 : undefined}
       onClick={() => clickable && pick(s.id)} onKeyDown={(e) => { if (clickable && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(s.id); } }}>
       <ItemBody s={s} />
     </div>
@@ -124,7 +129,7 @@ export function Story({ c }: { c: RunData }) {
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState('');
   const r = rev.value;
-  const chs = useMemo(() => chapters(c), [c, r, steer.value && steer.value.control.pending.length]);
+  const chs = useMemo(() => chapters(c), [c, r, activityFilter.value, steer.value && steer.value.control.pending.length]);
   const sel = selected.value;
   const selChapter = sel ? chs.find((ch) => ch.you?.id === sel || ch.items.some((s) => s.id === sel)) : null;
 
@@ -151,10 +156,11 @@ export function Story({ c }: { c: RunData }) {
   const toLatest = () => { setStick(true); readingBack.value = false; following.value = true; if (box.current) box.current.scrollTop = box.current.scrollHeight; };
 
   const needle = filter.trim().toLowerCase();
-  const matches = needle ? c.steps.filter((s) => readable(s) && `${s.title} ${s.text || ''} ${s.detail || ''}`.toLowerCase().includes(needle)) : null;
+  const matches = needle ? c.steps.filter((s) => readable(s) && matchesActivity(s) && `${s.title} ${s.text || ''} ${s.detail || ''}`.toLowerCase().includes(needle)) : null;
 
   return (
     <div class="story">
+      <div class="activity-filters" role="group" aria-label="Filter activity">{([['all', 'Everything'], ['actions', 'Actions'], ['replies', 'Replies'], ['reasoning', 'Reasoning'], ['issues', 'Issues']] as [ActivityFilter, string][]).map(([key, label]) => <button key={key} class={activityFilter.value === key ? 'on' : ''} aria-pressed={activityFilter.value === key} onClick={() => { activityFilter.value = key; setStick(true); }}>{label}{key === 'issues' ? <small>{c.steps.filter((s) => s.status === 'failed' || s.status === 'blocked').length}</small> : null}</button>)}</div>
       <div class="story-bar">
         <span class="muted small">{plural(chs.filter((ch) => ch.you).length, 'request')} · {plural(c.steps.filter((s) => s.kind === 'tool').length, 'step')}</span>
         <span class="grow" />
@@ -172,6 +178,7 @@ export function Story({ c }: { c: RunData }) {
           </div>
         ) : (
           <div class="story-inner">
+            {activityFilter.value !== 'all' && !chs.some((ch) => ch.items.length) ? <p class="activity-empty">No {activityFilter.value === 'issues' ? 'failed or blocked actions' : activityFilter.value} recorded in this session.</p> : null}
             {chs.map((ch, i) => {
               const last = i === chs.length - 1;
               const open = last || opened.has(ch.key) || ch === selChapter;

@@ -1,0 +1,31 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const esbuild = require('esbuild');
+function load(file, extras = {}) {
+  const code = esbuild.buildSync({ entryPoints: [require('node:path').resolve(__dirname, '../ui/src', file)], bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text;
+  const module = { exports: {} };
+  const ctx = { module, exports: module.exports, location: { hash: '' }, window: { addEventListener() {} }, setTimeout, clearTimeout, queueMicrotask, ...extras };
+  vm.runInNewContext(code, ctx);
+  return module.exports;
+}
+test('Derived task summaries and ranges reuse work, then invalidate on live changes', () => {
+  const { RunData } = load('state.ts');
+  const make = (id, t, kind, extra = {}) => ({ id, t, kind, agent: 'main', status: 'done', meta: {}, files: [], ...extra });
+  const c = new RunData({ run: { id: 'fixture', startedAt: 100, live: false }, steps: [make('u1', 100, 'you'), make('s1', 200, 'say'), make('t1', 300, 'tool')], agents: [{ id: 'main' }], artifacts: [], turns: [], links: [] });
+  const cached = c.overview;
+  assert.equal(c.overview, cached); assert.equal(c.range[1], 300); assert.equal(c.overview.lastSay.id, 's1');
+  c.apply({ run: null, steps: [make('t1', 500, 'tool', { status: 'failed' }), make('u2', 600, 'you')], artifacts: [], agents: [], turns: [], links: [] });
+  assert.notEqual(c.overview, cached); assert.equal(c.overview.tools.length, 1); assert.equal(c.overview.failures.length, 1); assert.equal(c.overview.lastSay, null); assert.equal(c.range[1], 600);
+});
+test('Pins, names, and notes persist locally; storage failures do not claim a save', () => {
+  const storage = new Map(); let full = false;
+  const localStorage = { getItem: (k) => storage.get(k) || null, setItem: (k, v) => { if (full) throw new Error('full'); storage.set(k, v); } };
+  const store = load('workspace-tools.ts', { localStorage });
+  assert.equal(store.updateTask('fixture', { pinned: true, name: 'My name', note: 'private' }), true);
+  const reopened = load('workspace-tools.ts', { localStorage });
+  assert.equal(reopened.taskMeta.value.fixture.note, 'private');
+  assert.equal(reopened.taskTitle({ id: 'fixture', title: 'Original' }), 'My name');
+  full = true; assert.equal(reopened.updateTask('fixture', { name: 'Not saved' }), false); assert.equal(reopened.taskMeta.value.fixture.name, 'My name'); assert.match(reopened.workspaceError.value, /Couldn’t save/);
+});

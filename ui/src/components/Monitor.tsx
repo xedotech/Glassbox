@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { artifactOpen, selected, pick, playhead, fullStep, rev, prefs } from '../state';
 import type { RunData } from '../state';
-import { get, post } from '../api';
+import { get, post, download } from '../api';
 import { Icon, Mark } from '../icons';
 import { clock, dur, oneLine, plural, base } from '../format';
 import { diffLines } from '../diff';
@@ -232,6 +232,7 @@ export function Monitor({ c, a }: { c: RunData; a: Artifact }) {
       <div class="monitor-bar">
         <button class="btn subtle" aria-label="Back to results" onClick={() => { artifactOpen.value = null; }}><Icon name="back" size={14} />Results</button>
         <span class="tag mono">{a.name}{cur ? ` · v${cur.n} of ${real.length}` : ''}</span>
+        <button class="btn subtle" disabled={revealing || !cur?.url} onClick={async () => { if (!cur) return; setRevealing(true); setFileError(null); try { await download(`/api/artifact/download?id=${encodeURIComponent(c.run.id)}&a=${a.id}&i=${cur.i}`, a.name); } catch (e) { setFileError((e as Error).message); } finally { setRevealing(false); } }}><Icon name="download" size={14} />Download version</button>
         <button class="btn subtle" disabled={revealing} title={a.path} onClick={async () => { setRevealing(true); setFileError(null); try { await post('/api/reveal', { path: a.path }); } catch (e) { setFileError((e as Error).message); } finally { setRevealing(false); } }}><Icon name="folder" size={14} />{revealing ? 'Opening…' : 'File location'}</button>
         {cur && cur.status === 'rebuilt' ? <span class="tag" title={cur.note || 'Rebuilt from the recorded changes'}>rebuilt</span> : null}
         {cur && cur.status === 'missing' ? <span class="tag tag-warn">can't rebuild</span> : null}

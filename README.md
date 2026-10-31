@@ -40,6 +40,8 @@ The current source replaces the Studio interface with a focused workspace:
 
 See [the redesign and validation notes](docs/WORKSPACE_REDESIGN.md). This is a review preview; the installed copy is not automatically replaced.
 
+The [second refinement](docs/WORKSPACE_V2.md) adds a compact dashboard, pins, local task names and notes, Ctrl+K navigation, activity/result filters, selected-version downloads, session reports, and cached session summaries.
+
 ## Earlier 0.2 interface notes
 
 One window, three columns: **sessions** on the left, the **story** in the middle, **details** on the right (only when you ask for them).

@@ -47,7 +47,7 @@ function openWindow(url, dataDir) {
     '--window-size=1460,940', '--disable-sync', '--disable-extensions',
     '--disable-features=Translate,msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingUI',
   ];
-  const child = cp.spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false });
+  const child = cp.spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false, shell: false });
   child.on('error', () => openExternal(url));
   child.unref();
   return { kind: 'app', child, exe };

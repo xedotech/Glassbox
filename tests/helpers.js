@@ -61,7 +61,7 @@ function makeCodexDb(home) {
   put(ROOT, 'R1', 1, 0, 10, { type: 'userMessage', id: 'u1', clientId: null, content: [{ type: 'text', text: 'Build the landing page with a hero image', text_elements: [] }, { type: 'localImage', path: 'C:\\ref.png' }] });
   put(ROOT, 'R1', 2, 2000, 2000, { type: 'reasoning', id: 'r1', summary: ['Start with the page, then the hero image.'], content: [] });
   put(ROOT, 'R1', 3, 3000, 9000, { type: 'fileChange', id: 'f1', changes: [{ path: 'C:\\work\\site\\index.html', kind: { type: 'add' }, diff: '<h1>Tidepool</h1>' }], status: 'completed' });
-  put(ROOT, 'R1', 4, 10000, 14000, { type: 'imageGeneration', id: 'ig1', status: 'completed', revisedPrompt: 'A calm tidepool at dawn, soft peach sky', result: 'iVBORw0KGgo'.repeat(50), transparentBackground: false, failure: null, savedPath: 'C:\\Users\\me\\.codex\\generated_images\\x\\ig1.png' });
+  put(ROOT, 'R1', 4, 10000, 14000, { type: 'imageGeneration', id: 'ig1', status: 'completed', revisedPrompt: 'A calm tidepool at dawn, soft peach sky', result: 'iVBORw0KGgo'.repeat(50), transparentBackground: false, failure: null, savedPath: 'C:\\work\\.codex\\generated_images\\x\\ig1.png' });
   put(ROOT, 'R1', 5, 15000, 15500, { type: 'webSearch', id: 'w1', query: 'calm landing page', action: { type: 'openPage', url: 'https://example.org/calm' }, results: null });
   put(ROOT, 'R1', 6, 20000, 20000, { type: 'subAgentActivity', id: 'sa1', kind: 'started', agentThreadId: HELPER, agentPath: '/root/check_page' });
   put(ROOT, 'R1', 7, 20500, 41000, { type: 'collabAgentToolCall', id: 'c1', tool: 'wait', status: 'completed', senderThreadId: ROOT, receiverThreadIds: [HELPER], prompt: null, model: null, reasoningEffort: null, agentsStates: {} });

@@ -66,7 +66,8 @@ class CodexDb {
   }
 
   cols(db, table) {
-    try { return new Set(db.prepare(`select name from pragma_table_info('${table}')`).all().map((r) => r.name)); } catch { return new Set(); }
+    if (!/^[a-z_]+$/i.test(String(table || ''))) return new Set();
+    try { return new Set(db.prepare('select name from pragma_table_info(?)').all(table).map((r) => r.name)); } catch { return new Set(); }
   }
 
   // Every thread, newest first. Columns differ across Codex versions, so only ask for those present.
@@ -76,6 +77,7 @@ class CodexDb {
     const want = ['id', 'rollout_path', 'created_at', 'updated_at', 'created_at_ms', 'updated_at_ms', 'source', 'cwd', 'title', 'name', 'first_user_message', 'preview',
       'model', 'reasoning_effort', 'agent_nickname', 'agent_role', 'agent_path', 'history_mode', 'cli_version', 'archived', 'git_branch', 'tokens_used', 'model_provider', 'originator'];
     const cols = want.filter((c) => this.threadCols.has(c));
+    if (!cols.length) return [];
     const rows = this.prep(this.state, `select ${cols.join(', ')} from threads`).all();
     return rows.map((r) => {
       const o = { ...r };

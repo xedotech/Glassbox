@@ -350,12 +350,13 @@ class App {
       case '/api/explain': return this.agents.explain(sid, body.eventId, body.question);
       case '/api/demo/replay': this.demo.started = true; this.demo.replay(); return { ok: true };
       case '/api/reveal': {
-        const target = String(body.path || '');
+        const raw = String(body.path || '');
+        const target = raw ? path.resolve(raw) : '';
         if (!target || !fs.existsSync(target)) throw Object.assign(new Error('That file is not on this computer (or was moved).'), { userFacing: true });
         revealPath(target); return { ok: true };
       }
       case '/api/pick-folder': return this.pickFolder();
-      case '/api/link': if (/^https:\/\//.test(body.url || '')) openExternal(body.url); return { ok: true };
+      case '/api/link': try { const u = new URL(String(body.url || '')); if (u.protocol === 'https:') openExternal(u.href); } catch { /* ignore invalid url */ } return { ok: true };
       case '/api/open-window': this.openUi(typeof body.run === 'string' ? body.run : null); return { ok: true };
       case '/api/quit': setTimeout(() => this.shutdown('quit from UI'), 150); return { ok: true };
       default: return undefined;

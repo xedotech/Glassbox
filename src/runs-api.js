@@ -39,6 +39,15 @@ const PREVIEW_TYPES = { html: 'text/html; charset=utf-8', htm: 'text/html; chars
 // the person's cookies or the network beyond its own files.
 const PREVIEW_CSP = "sandbox allow-scripts; default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'none'";
 
+function isInsideRoot(root, target) {
+  const norm = (x) => {
+    const r = path.resolve(x);
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  const rel = path.relative(norm(root), norm(target));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
 class RunsApi {
   constructor(app, opts = {}) {
     this.app = app;
@@ -62,9 +71,15 @@ class RunsApi {
   // /p/<key>/<run>/<artifact>/<i>/<file…> → that version, or a file it links to, as it was then.
   preview(p) {
     const m = p.match(/^\/p\/([a-f0-9]+)\/([^/]+)\/(a\d+)\/(\d+)\/(.+)$/);
-    if (!m || m[1] !== this.previewKey) return null;
-    const id = decodeURIComponent(m[2]), aid = m[3], i = +m[4];
-    const rel = decodeURIComponent(m[5]).replace(/\//g, path.sep);
+    if (!m || m[1].length !== this.previewKey.length || !crypto.timingSafeEqual(Buffer.from(m[1]), Buffer.from(this.previewKey))) return null;
+    let id, rawRel;
+    try {
+      id = decodeURIComponent(m[2]);
+      rawRel = decodeURIComponent(m[5]);
+    } catch { return null; }
+    if (!rawRel || rawRel.includes('\0') || path.isAbsolute(rawRel) || /^[a-zA-Z]:/.test(rawRel) || /^[\\/]/.test(rawRel)) return null;
+    const aid = m[3], i = +m[4];
+    const rel = rawRel.replace(/\//g, path.sep);
     let r;
     try { r = this.artifact(id, aid); } catch { return null; }
     const v = r.list[i];
@@ -81,9 +96,11 @@ class RunsApi {
     }
     // A file the page links to: the version of it from the same moment if this run made it, else the file on disk.
     const target = path.resolve(path.dirname(r.a.path), rel);
-    const roots = [path.dirname(r.a.path), r.b.run.cwd].filter(Boolean).map((x) => path.resolve(x).toLowerCase());
-    if (!roots.some((root) => target.toLowerCase().startsWith(root))) return null;
-    const other = [...r.b.artifacts.values()].find((x) => path.resolve(x.path).toLowerCase() === target.toLowerCase());
+    const roots = [path.dirname(r.a.path), r.b.run.cwd].filter(Boolean);
+    if (!roots.some((root) => isInsideRoot(root, target))) return null;
+    const normPath = (x) => (process.platform === 'win32' ? path.resolve(x).toLowerCase() : path.resolve(x));
+    const targetNorm = normPath(target);
+    const other = [...r.b.artifacts.values()].find((x) => normPath(x.path) === targetNorm);
     if (other) {
       const ol = this.versions.build(id, other.id) || [];
       const at = [...ol].reverse().find((x) => (x.t || 0) <= (v.t || Infinity) && (x.text != null || x.binary));
@@ -195,7 +212,7 @@ class RunsApi {
     const sea = require('node:sea').isSea();
     const cp = require('node:child_process');
     const args = sea ? ['--search-worker'] : [path.join(__dirname, 'entry.js'), '--search-worker'];
-    const child = cp.spawn(process.execPath, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    const child = cp.spawn(process.execPath, args, { windowsHide: true, shell: false, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     return await new Promise((resolve, reject) => {
       let done = false;
       const finish = (err, value) => { if (done) return; done = true; if (req?.res) req.res.off('close', cancel); if (child.connected) child.disconnect(); if (err) reject(err); else resolve(value); };

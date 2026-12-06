@@ -90,8 +90,11 @@ function winQuote(a) {
 
 // Spawn a CLI tool. .cmd/.bat shims (npm installs) need cmd.exe on Windows.
 function spawnTool(exe, args, opts = {}) {
-  const base = { windowsHide: true, ...opts };
+  const base = { windowsHide: true, ...opts, shell: false };
   if (IS_WIN && /\.(cmd|bat)$/i.test(exe)) {
+    for (const part of [exe, ...args]) {
+      if (/[\r\n\0"]/.test(String(part))) throw new Error('Invalid control or quote character in batch command argument.');
+    }
     const line = [exe, ...args].map(winQuote).join(' ');
     return cp.spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { ...base, windowsVerbatimArguments: true });
   }
@@ -121,7 +124,7 @@ function runTool(exe, args, { input, timeout = 20000, cwd, env } = {}) {
 function killTree(child) {
   if (!child || child.exitCode != null) return;
   try {
-    if (IS_WIN) cp.spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    if (IS_WIN) cp.spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, shell: false, stdio: 'ignore' });
     else if (child.__group) process.kill(-child.pid, 'SIGTERM');
     else child.kill('SIGTERM');
   } catch { try { child.kill(); } catch { /* already gone */ } }
@@ -132,18 +135,22 @@ function killTree(child) {
 function openTerminal(exeOrNull, args, title = 'Glassbox') {
   const parts = exeOrNull ? [exeOrNull, ...args] : args;
   if (IS_WIN) {
+    const safeTitle = String(title || 'Glassbox').replace(/["\r\n\0]/g, '');
+    for (const part of parts) {
+      if (/[\r\n\0]/.test(String(part))) return false;
+    }
     const inner = parts.map(winQuote).join(' ');
     // cmd /k strips the outer pair of quotes, so wrap the whole line once more.
-    const line = `start "${title}" cmd /k "${inner}"`;
+    const line = `start "${safeTitle}" cmd /k "${inner}"`;
     cp.spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], {
-      detached: true, windowsVerbatimArguments: true, windowsHide: true, stdio: 'ignore',
+      detached: true, windowsVerbatimArguments: true, windowsHide: true, shell: false, stdio: 'ignore',
     }).unref();
     return true;
   }
   const sh = parts.map((p) => `'${String(p).replace(/'/g, `'\\''`)}'`).join(' ');
   if (IS_MAC) {
     const script = sh.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    cp.spawn('osascript', ['-e', `tell application "Terminal" to do script "${script}"`, '-e', 'tell application "Terminal" to activate'], { detached: true, stdio: 'ignore' }).unref();
+    cp.spawn('osascript', ['-e', `tell application "Terminal" to do script "${script}"`, '-e', 'tell application "Terminal" to activate'], { detached: true, shell: false, stdio: 'ignore' }).unref();
     return true;
   }
   const cmd = `${sh}; echo; read -p "Press Enter to close" _`;
@@ -152,25 +159,30 @@ function openTerminal(exeOrNull, args, title = 'Glassbox') {
     ['konsole', ['-e', 'bash', '-lc', cmd]], ['xterm', ['-e', 'bash', '-lc', cmd]],
   ]) {
     const exe = findExe(t);
-    if (exe) { cp.spawn(exe, a, { detached: true, stdio: 'ignore' }).unref(); return true; }
+    if (exe) { cp.spawn(exe, a, { detached: true, shell: false, stdio: 'ignore' }).unref(); return true; }
   }
   return false;
 }
 
 function openExternal(target) {
   try {
-    if (IS_WIN) cp.spawn('rundll32', ['url.dll,FileProtocolHandler', target], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-    else if (IS_MAC) cp.spawn('open', [target], { detached: true, stdio: 'ignore' }).unref();
-    else cp.spawn('xdg-open', [target], { detached: true, stdio: 'ignore' }).unref();
+    const u = new URL(String(target || ''));
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (IS_WIN) cp.spawn('rundll32', ['url.dll,FileProtocolHandler', u.href], { detached: true, stdio: 'ignore', windowsHide: true, shell: false }).unref();
+    else if (IS_MAC) cp.spawn('open', [u.href], { detached: true, stdio: 'ignore', shell: false }).unref();
+    else cp.spawn('xdg-open', [u.href], { detached: true, stdio: 'ignore', shell: false }).unref();
     return true;
   } catch { return false; }
 }
 
 function revealPath(p) {
   try {
-    if (IS_WIN) cp.spawn('explorer.exe', [`/select,${p}`], { detached: true, stdio: 'ignore' }).unref();
-    else if (IS_MAC) cp.spawn('open', ['-R', p], { detached: true, stdio: 'ignore' }).unref();
-    else cp.spawn('xdg-open', [path.dirname(p)], { detached: true, stdio: 'ignore' }).unref();
+    const raw = String(p || '');
+    if (!raw || /[\r\n\0]/.test(raw)) return false;
+    const target = path.resolve(raw);
+    if (IS_WIN) cp.spawn('explorer.exe', [`/select,${target}`], { detached: true, stdio: 'ignore', shell: false }).unref();
+    else if (IS_MAC) cp.spawn('open', ['-R', target], { detached: true, stdio: 'ignore', shell: false }).unref();
+    else cp.spawn('xdg-open', [path.dirname(target)], { detached: true, stdio: 'ignore', shell: false }).unref();
     return true;
   } catch { return false; }
 }

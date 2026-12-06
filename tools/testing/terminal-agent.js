@@ -3,9 +3,9 @@
 // so Glassbox can pause it, block a step, message it and answer its permission prompt.
 const fs = require('fs'); const path = require('path'); const http = require('http'); const crypto = require('crypto');
 const cfg = process.env.CLAUDE_CONFIG_DIR_LINUX;
-const cwd = 'C:\\Users\\ada\\projects\\budget-tracker';
+const cwd = '/workspace/demo/budget-tracker';
 const sid = crypto.randomUUID();
-const dir = path.join(cfg, 'projects', 'C--Users-ada-projects-budget-tracker');
+const dir = path.join(cfg, 'projects', '-workspace-demo-budget-tracker');
 fs.mkdirSync(dir, { recursive: true });
 const tfile = path.join(dir, sid + '.jsonl');
 const settings = JSON.parse(fs.readFileSync(path.join(cfg, 'settings.json'), 'utf8'));
@@ -14,7 +14,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0;
 const line = (o) => fs.appendFileSync(tfile, JSON.stringify({ ...o, sessionId: sid, cwd, uuid: crypto.randomUUID(), gitBranch: 'feat/monthly-totals', timestamp: new Date().toISOString() }) + '\n');
 const hook = (ev, extra) => new Promise((resolve) => {
-  const body = JSON.stringify({ session_id: sid, transcript_path: 'C:\\Users\\ada\\.claude\\projects\\C--Users-ada-projects-budget-tracker\\' + sid + '.jsonl', cwd, hook_event_name: ev, permission_mode: 'default', ...extra });
+  const body = JSON.stringify({ session_id: sid, transcript_path: '/workspace/demo/.claude/projects/-workspace-demo-budget-tracker/' + sid + '.jsonl', cwd, hook_event_name: ev, permission_mode: 'default', ...extra });
   const r = http.request({ host: url.hostname, port: url.port, path: url.pathname + url.search, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
     let d = ''; res.on('data', (c) => (d += c)); res.on('end', () => { try { resolve(d ? JSON.parse(d) : null); } catch { resolve(null); } });
   });

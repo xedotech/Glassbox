@@ -386,7 +386,7 @@ const sessionByProject = async (proj) => { const st = await apiGet('/api/state')
     await caption('Start an agent here: it asks before changing anything');
     await click('.top-right >> text=New agent', { after: 900 });
     await page.fill('#naCwd', '');
-    await type('#naCwd', 'C:\\Users\\ada\\projects\\recipe-box', 25);
+    await type('#naCwd', '/workspace/demo/recipe-box', 25);
     await type('#naPrompt', 'Add a script that greets the user by name, then run it.', 28);
     await wait(500);
     await shot('new-agent', 'New agent: Claude or ChatGPT, the project folder, the task, and how much it may do without asking.');

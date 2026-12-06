@@ -4,7 +4,6 @@
 // and it responds to Pause, Step, Block and messages exactly like a real session.
 const P = require('./parsers');
 const { describeTool } = require('./tools');
-const { IS_WIN } = require('./util');
 
 const ID = 'demo';
 
@@ -103,7 +102,7 @@ function runOutput(fixed) {
 const T_QUOTE = 'I’m testing that rule in a small neural-training experiment, comparing it with fresh recomputation under the same update schedule. Both arms train the same 2-layer MLP for 600 steps with identical initialization, and I’ll log the loss plus the gap between the running variance and the exact variance every 50 steps.';
 
 function script(cwd) {
-  const sep = IS_WIN ? '\\' : '/';
+  const sep = cwd.includes('\\') ? '\\' : '/';
   const f = (p) => cwd + sep + p.split('/').join(sep);
   return [
     { wait: 300, user: 'Our incremental statistics rule (running mean/variance updated each step) is supposed to match recomputing the statistics from scratch. Check that inside a small training loop and tell me whether it drifts. Fix it if it does.' },
@@ -125,7 +124,7 @@ class Demo {
   constructor(app) { this.app = app; this.runId = 0; this.keys = {}; this.started = false; }
 
   meta() {
-    const cwd = IS_WIN ? 'C:\\Users\\you\\projects\\tinynorm' : '~/projects/tinynorm';
+    const cwd = '/workspace/demo/tinynorm';
     return { cwd, firstPrompt: 'Demo: check whether an incremental statistics rule drifts during training', title: 'Demo — watch an agent run an experiment', model: 'demo', startedAt: Date.now() };
   }
 
